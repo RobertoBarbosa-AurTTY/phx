@@ -46,3 +46,8 @@ lto = "thin"
 codegen-units = 1
 strip = true
 panic = "unwind"
+
+# The regular expressions of the mask are far too slow without it, and it is compiled once.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
