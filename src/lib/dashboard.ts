@@ -1,0 +1,146 @@
+/**
+ * The ctrl+d panel: what each backend used today and how much the routing saved.
+ *
+ * Sources (this machine only):
+ * - usage.jsonl (lib/usage.ts): one line per answer of the Phoenix tabs (claude, deepseek, free).
+ * - ~/.cache/deepseek/usage.jsonl (mcp/deepseek.ts): one line per call of the MCP, keys A/B (free)
+ *   and "paid" (delegate_code). Older lines have no tokens; they count as calls only.
+ * - free-quota.json (lib/freeQuota.ts): requests of the `free` tabs on key A, per UTC day.
+ * - ~/.cache/deepseek/delegations.jsonl (lib/delegations.ts): the lifecycle of each delegate_code patch.
+ *
+ * "Economy" prices the DeepSeek and free tokens as if Claude Opus 5.5 had done the work
+ * through the API, minus what DeepSeek really charged. Claude itself is billed by the plan;
+ * its API-equivalent price is shown only for comparison.
+ */
+import { type DelegationEvent, type DelegationSummary, readDelegations, summarizeDelegations } from "./delegations.js";
+import { FREE_KEY_LIMIT, freeQuota, freeResetLabel, utcDay } from "./freeQuota.js";
+import { readUsage } from "./usage.js";
+import type { UsageRow } from "./syncStore.js";
+import { localDay } from "./format.js";
+import { readJsonl } from "./jsonl.js";
+import { deepseekPath } from "./paths.js";
+
+export const mcpUsageFile = deepseekPath("usage.jsonl");
+
+/** Claude API prices in USD per million tokens (input, output, cache read). */
+const CLAUDE_PRICES = {
+  opus: { in: 4, out: 20, hit: 0.2 },
+  sonnet: { in: 2, out: 10, hit: 0.1 },
+  haiku: { in: 0.1, out: 0.5, hit: 0.01 },
+} as const;
+
+/** Unknown or orchestrator models are priced as Opus, the model that would do the work. */
+const claudePrice = (model: string) => (/sonnet/i.test(model) ? CLAUDE_PRICES.sonnet : /haiku/i.test(model) ? CLAUDE_PRICES.haiku : CLAUDE_PRICES.opus);
+
+interface Tokens {
+  in: number;
+  out: number;
+  hit: number;
+}
+
+const claudeCost = (t: Tokens, model = "opus") => {
+  const p = claudePrice(model);
+  return (t.in * p.in + t.out * p.out + t.hit * p.hit) / 1e6;
+};
+
+export interface McpLine {
+  at: string;
+  key: "A" | "B" | "paid";
+  status?: number;
+  model?: string;
+  tokens_in?: number;
+  tokens_out?: number;
+  cache_read?: number;
+  cost?: number;
+}
+
+export interface DashboardLine {
+  label: string;
+  /** Answers (tabs) plus calls (MCP). */
+  calls: number;
+  tokens: number;
+  /** What was really paid, in USD (0 for free; null for the plan). */
+  paid: number | null;
+  /** The same tokens priced on the Claude API. */
+  claudeEquiv: number;
+  /** For the free keys: requests of the UTC day against the daily cap. */
+  quota?: { used: number; limit: number };
+}
+
+export interface Dashboard {
+  day: string;
+  lines: DashboardLine[];
+  paidUsd: number;
+  /** DeepSeek + free priced as Claude Opus, minus what DeepSeek charged. */
+  savedUsd: number;
+  freeReset: string;
+  /** Scorecard of delegate_code: today and the last 30 days (a single day is too small a sample). */
+  delegations: { today: DelegationSummary; last30Days: DelegationSummary };
+}
+
+export function readMcpUsage(file = mcpUsageFile): McpLine[] {
+  return readJsonl(file);
+}
+
+/** Pure: tests feed rows directly. `freeTabsUtc` is the free tabs' count for the UTC day (key A first, then B). */
+export function buildDashboard(rows: UsageRow[], mcp: McpLine[], freeTabsUtc: number, now = new Date(), delegations: DelegationEvent[] = []): Dashboard {
+  const today = localDay(now);
+  const todayUtc = utcDay(now);
+  const isToday = (iso: string) => localDay(new Date(iso)) === today;
+
+  const blank = (label: string, paid: number | null): DashboardLine => ({ label, calls: 0, tokens: 0, paid, claudeEquiv: 0 });
+  const claude = blank("Claude (plan)", null);
+  const deepseek = blank("DeepSeek paid", 0);
+  const freeA = blank("Free A", 0);
+  const freeB = blank("Free B", 0);
+
+  for (const r of rows) {
+    if (!isToday(r.at)) continue;
+    const t = { in: r.tokens_in, out: r.tokens_out, hit: r.cache_read };
+    const line = r.provider === "claude" ? claude : r.provider === "deepseek" ? deepseek : r.provider === "free" ? freeA : undefined;
+    if (!line) continue; // retired backends (copilot, grok)
+    line.calls++;
+    line.tokens += t.in + t.out + t.hit;
+    line.claudeEquiv += claudeCost(t, r.provider === "claude" ? r.model : "opus");
+    if (r.provider === "deepseek") deepseek.paid! += r.cost_usd ?? 0;
+  }
+
+  let mcpA = 0;
+  let mcpB = 0;
+  for (const m of mcp) {
+    if (m.key === "A" && m.at.startsWith(todayUtc)) mcpA++;
+    if (m.key === "B" && m.at.startsWith(todayUtc)) mcpB++;
+    if (!isToday(m.at)) continue;
+    const line = m.key === "paid" ? deepseek : m.key === "A" ? freeA : m.key === "B" ? freeB : undefined;
+    if (!line) continue;
+    const t = { in: m.tokens_in ?? 0, out: m.tokens_out ?? 0, hit: m.cache_read ?? 0 };
+    line.calls++;
+    line.tokens += t.in + t.out + t.hit;
+    line.claudeEquiv += claudeCost(t);
+    if (m.key === "paid") deepseek.paid! += m.cost ?? 0;
+  }
+  // The free tabs spend key A first and move to key B after its 200 (providers/sandbase.ts).
+  const tabsA = Math.min(freeTabsUtc, FREE_KEY_LIMIT);
+  freeA.quota = { used: tabsA + mcpA, limit: FREE_KEY_LIMIT };
+  freeB.quota = { used: freeTabsUtc - tabsA + mcpB, limit: FREE_KEY_LIMIT };
+
+  const paidUsd = deepseek.paid ?? 0;
+  const savedUsd = deepseek.claudeEquiv + freeA.claudeEquiv + freeB.claudeEquiv - paidUsd;
+  const startOfToday = new Date(now);
+  startOfToday.setHours(0, 0, 0, 0);
+  const since30 = new Date(startOfToday);
+  since30.setDate(since30.getDate() - 29);
+  return {
+    day: today,
+    lines: [claude, deepseek, freeA, freeB],
+    paidUsd,
+    savedUsd,
+    freeReset: freeResetLabel(now),
+    delegations: { today: summarizeDelegations(delegations, startOfToday), last30Days: summarizeDelegations(delegations, since30) },
+  };
+}
+
+/** Today's panel from the files of this machine. */
+export function dashboardToday(now = new Date()): Dashboard {
+  return buildDashboard(readUsage(), readMcpUsage(), freeQuota(now).total, now, readDelegations());
+}

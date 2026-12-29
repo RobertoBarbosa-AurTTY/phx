@@ -1,0 +1,35 @@
+#!/bin/sh
+# Before a push: `bun run check` on exactly the commits being pushed (a clean copy from git archive),
+# so uncommitted work in the folder neither breaks nor hides anything. `bun install` turns this hook
+# on (core.hooksPath). Skip once with: git push --no-verify
+set -u
+repo=$(git rev-parse --show-toplevel)
+status=0
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$local_sha" in *[!0]*) ;; *) continue ;; esac # deleting a branch: nothing to test
+  short=$(git rev-parse --short "$local_sha")
+  dir=$(mktemp -d "${TMPDIR:-/tmp}/phx-prepush-XXXXXX")
+  echo "pre-push: checking $short ($local_ref)…"
+  git archive "$local_sha" | tar -x -C "$dir"
+  # What is installed here and is not in git.
+  for path in node_modules web/node_modules web/studio/node_modules web/studio/next-env.d.ts web/public/m3 knowledge/.venv; do
+    [ -e "$repo/$path" ] && [ -d "$(dirname "$dir/$path")" ] && ln -s "$repo/$path" "$dir/$path"
+  done
+  if (
+    # Git sets these for hooks; the tests make repositories of their own.
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+    cd "$dir" || exit 1
+    if [ -f scripts/check.ts ]; then bun run scripts/check.ts
+    else bunx tsc --noEmit && bun test && bun run test:e2e # a commit from before scripts/check.ts
+    fi
+  ) </dev/null; then
+    echo "pre-push: $short ok"
+  else
+    echo "pre-push: $short failed the checks above; push cancelled (git push --no-verify skips them)." >&2
+    status=1
+  fi
+  rm -rf "$dir"
+done
+
+exit $status

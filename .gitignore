@@ -1,0 +1,14 @@
+node_modules/
+dist/
+tutor
+*.log
+knowledge/.venv/
+__pycache__/
+*.egg-info/
+voice/.venv/
+
+.claude/
+
+# your own books and their index are never published
+library/*.pdf
+library/index.sqlite.gz

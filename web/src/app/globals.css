@@ -1,0 +1,456 @@
+@import "tailwindcss";
+@source not "../../studio"; /* the studio editor has its own styles */
+
+/* The "onyx" palette of phx (phoenix-a/src/theme.ts). */
+@theme {
+  --color-bg: #0f1117;
+  --color-panel: #151821;
+  --color-raised: #1b1e28;
+  --color-selected: #232736;
+  --color-line: #2a2f3d;
+  --color-accent: #d97757;
+  --color-dim: #8b93a3;
+  --color-text: #d1d5db;
+  --color-white: #f3f4f6;
+  --color-green: #7fbf7f;
+  --color-blue: #7aa2f7;
+  --color-yellow: #e0af68;
+  --color-purple: #bb9af7;
+  --color-red: #f7768e;
+  --color-bubble-user: #273248;
+  --color-bubble-claude: #161922;
+  --font-mono: var(--font-jetbrains), ui-monospace, monospace;
+  --radius-box: 6px;
+}
+
+html {
+  color-scheme: dark;
+  background: var(--color-bg);
+}
+body {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+  color: var(--color-text);
+}
+button {
+  cursor: pointer;
+}
+@layer base {
+  /* No visible scrollbars: the wheel, touch and the keyboard still scroll. */
+  * {
+    scrollbar-width: none;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+  }
+}
+::selection {
+  background: color-mix(in srgb, var(--color-accent) 40%, transparent);
+}
+
+/*
+ * Lume. The lure is the light of the page: `--lure` (0–1) is how bright it burns. It breathes when
+ * idle and flares while there is a message being written. The tail fin
+ * and the light are the terminal's (`src/view/mascot.ts`), with a quicker tail; its blink was left out. Here it also swims:
+ * each beat of the tail pushes it forward, it rises and dips, and bubbles go by. It moves even with "reduce motion" on, by the user's choice: here that comes
+ * from GTK's gtk-enable-animations=0, set for the desktop.
+ */
+.lume {
+  --lure: 0.45;
+  position: relative;
+  aspect-ratio: 1;
+  animation:
+    swim-push 0.9s ease-in-out infinite alternate,
+    swim-rise 3.6s ease-in-out infinite alternate,
+    swim-tilt 3.6s ease-in-out -1.8s infinite alternate;
+}
+.lume[data-awake="true"] {
+  --lure: 1;
+}
+.lume-glow,
+.lume-eye {
+  position: absolute;
+  translate: -50% -50%;
+  border-radius: 50%;
+  pointer-events: none;
+  mix-blend-mode: screen;
+}
+.lume-glow {
+  left: 84.5%;
+  top: 25.6%;
+  width: 150%;
+  aspect-ratio: 1;
+  opacity: calc(0.35 + var(--lure) * 0.65);
+  scale: calc(0.8 + var(--lure) * 0.35);
+  transition: opacity 700ms ease, scale 700ms ease;
+  background: radial-gradient(closest-side, rgb(255 160 105 / 0.4), rgb(235 135 92 / 0.24) 9%, rgb(217 119 87 / 0.13) 22%, rgb(217 119 87 / 0.045) 52%, transparent);
+  animation: breathe 4.8s ease-in-out infinite;
+}
+.lume-eye {
+  left: 61.5%;
+  top: 45.4%;
+  width: 15%;
+  aspect-ratio: 1;
+  background: radial-gradient(closest-side, rgb(255 60 40 / 0.55), transparent);
+  animation: breathe 4.8s ease-in-out infinite reverse;
+}
+/* The picture twice, cut where the fin meets the body. Seen from the side, a beating tail looks narrower as it turns. */
+.lume-body {
+  clip-path: inset(0 0 0 21.5%);
+}
+.lume-tail {
+  clip-path: inset(0 78.4% 0 0);
+  transform-origin: 21.5% 50%;
+  animation: tail 1.8s infinite;
+}
+/* Quarters of a sine: out to a side, back, out to the other, back. Away is darker, towards the viewer lighter. */
+@keyframes tail {
+  0%,
+  50%,
+  100% {
+    transform: scaleX(1);
+    filter: brightness(1);
+    animation-timing-function: cubic-bezier(0.61, 1, 0.88, 1);
+  }
+  25%,
+  75% {
+    transform: scaleX(0.7);
+    animation-timing-function: cubic-bezier(0.12, 0, 0.39, 0);
+  }
+  25% {
+    filter: brightness(0.88);
+  }
+  75% {
+    filter: brightness(1.12);
+  }
+}
+/* Half a tail beat each way, so the push follows the fin. */
+@keyframes swim-push {
+  from {
+    transform: translateX(-3px);
+  }
+  to {
+    transform: translateX(4px);
+  }
+}
+@keyframes swim-rise {
+  from {
+    translate: 0 4px;
+  }
+  to {
+    translate: 0 -14px;
+  }
+}
+/* A quarter of a cycle ahead of the rise: the nose points up while it goes up. */
+@keyframes swim-tilt {
+  from {
+    rotate: 3deg;
+  }
+  to {
+    rotate: -3deg;
+  }
+}
+.lume-bubble {
+  position: absolute;
+  left: 100%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1px solid rgb(190 170 220 / 0.55);
+  background: radial-gradient(circle at 35% 30%, rgb(230 215 255 / 0.4), transparent 60%);
+  opacity: 0;
+  pointer-events: none;
+  animation: bubble linear infinite;
+}
+@keyframes bubble {
+  15%,
+  70% {
+    opacity: 0.7;
+  }
+  to {
+    opacity: 0;
+    transform: translate(-36dvh, -7dvh);
+  }
+}
+.wordmark-fire {
+  animation: wordmark-fire 4.8s ease-in-out infinite;
+}
+@keyframes wordmark-fire {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes breathe {
+  50% {
+    filter: brightness(1.45);
+  }
+}
+
+/* The answers: Markdown with phx's colors. */
+.prose {
+  font-size: 14px;
+  line-height: 1.7;
+}
+.prose pre {
+  font-size: 13px;
+  line-height: 1.6;
+}
+.prose > :first-child {
+  margin-top: 0;
+}
+.prose > :last-child {
+  margin-bottom: 0;
+}
+.prose :is(p, ul, ol, blockquote) {
+  margin-block: 0.65rem;
+}
+.prose :is(h1, h2, h3, h4) {
+  margin: 1.1rem 0 0.4rem;
+  font-weight: 700;
+  color: var(--color-white);
+}
+.prose :is(h1, h2) {
+  font-size: 1.1em;
+  color: var(--color-accent);
+}
+.prose :is(ul, ol) {
+  padding-left: 1.6rem;
+}
+.prose ul {
+  list-style: disc;
+}
+.prose ol {
+  list-style: decimal;
+}
+.prose li {
+  margin-block: 0.2rem;
+}
+.prose li::marker {
+  color: var(--color-dim);
+}
+.prose .contains-task-list {
+  padding-left: 0.3rem;
+  list-style: none;
+}
+.prose strong {
+  color: var(--color-white);
+}
+.prose hr {
+  margin-block: 1rem;
+  border-color: var(--color-line);
+}
+.prose :not(pre) > code {
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: var(--color-raised);
+  color: var(--color-yellow);
+}
+.prose blockquote {
+  padding-left: 0.8rem;
+  border-left: 2px solid var(--color-line);
+  color: var(--color-dim);
+}
+.prose [data-callout] {
+  --tone: var(--color-blue);
+  border-color: var(--tone);
+  color: var(--color-text);
+}
+.prose [data-callout]::before {
+  content: attr(data-callout);
+  font-weight: 700;
+  color: var(--tone);
+}
+.prose [data-callout] > p {
+  margin-block: 0.2rem;
+}
+.prose [data-callout="tip"] {
+  --tone: var(--color-green);
+}
+.prose [data-callout="warning"] {
+  --tone: var(--color-yellow);
+}
+.prose [data-callout="caution"] {
+  --tone: var(--color-red);
+}
+.prose :is(th, td) {
+  padding: 0.35rem 0.75rem;
+  border-bottom: 1px solid var(--color-line);
+  text-align: left;
+  vertical-align: top;
+}
+.prose table {
+  min-width: 100%;
+}
+.prose tr:last-child td {
+  border-bottom: 0;
+}
+.prose th {
+  color: var(--color-white);
+}
+.hljs-comment,
+.hljs-quote {
+  color: var(--color-dim);
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal {
+  color: var(--color-purple);
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-addition {
+  color: var(--color-green);
+}
+.hljs-number,
+.hljs-attr,
+.hljs-variable,
+.hljs-meta {
+  color: var(--color-yellow);
+}
+.hljs-title,
+.hljs-section,
+.hljs-name {
+  color: var(--color-blue);
+}
+.hljs-type,
+.hljs-built_in,
+.hljs-attribute {
+  color: var(--color-accent);
+}
+.hljs-deletion {
+  color: var(--color-red);
+}
+
+/* The voice mode: a cyberpunk panel in the colors of phx (blue for Grok). */
+.voice {
+  --a: var(--color-accent);
+  --b: var(--color-yellow);
+  --cut: 22px;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0 -1rem;
+  padding: 1px;
+  background: linear-gradient(135deg, var(--a), var(--color-line) 35%, var(--color-line) 65%, var(--b));
+  clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
+}
+.voice-grok {
+  --a: var(--color-blue);
+  --b: var(--color-text);
+}
+.voice-muted {
+  --a: #ff2a2a;
+  --b: #ff6b6b;
+}
+.voice-muted .voice-talk {
+  background: #ff2a2a;
+  color: white;
+}
+.voice-muted .voice-glow {
+  filter: drop-shadow(0 0 16px #ff2a2a);
+}
+.voice-muted .voice-state {
+  color: #ff2a2a;
+}
+.voice-in {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-bottom: 12px;
+  background: var(--color-panel);
+  clip-path: inherit;
+}
+.voice-in::before {
+  content: "";
+  position: absolute;
+  inset: auto -40% 0;
+  height: 55%;
+  background:
+    linear-gradient(var(--a) 1px, transparent 1px) 0 0 / 100% 34px,
+    linear-gradient(90deg, var(--a) 1px, transparent 1px) 0 0 / 60px 100%;
+  opacity: 0.13;
+  transform: perspective(300px) rotateX(58deg);
+  transform-origin: bottom;
+  mask-image: linear-gradient(transparent, black);
+  animation: voice-floor 1.4s linear infinite;
+}
+.voice-in::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(transparent 0 2px, rgb(0 0 0 / 0.27) 2px 3px);
+  opacity: 0.4;
+}
+.voice-hud {
+  position: absolute;
+  top: 12px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  color: var(--color-dim);
+}
+.voice-meter {
+  color: var(--b);
+}
+.voice-state {
+  position: relative;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.45em;
+  text-transform: uppercase;
+  color: var(--color-white);
+  text-shadow: 2px 0 var(--a), -2px 0 var(--b);
+  animation: voice-glitch 4s steps(1) infinite;
+}
+.voice-line {
+  position: relative;
+  max-width: 90%;
+  min-height: 1.6em;
+  margin: 2px 0 8px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--b);
+}
+.voice-hex {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  background: var(--color-selected);
+  clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%);
+}
+.voice-talk {
+  width: 66px;
+  height: 60px;
+  background: var(--a);
+  color: var(--color-bg);
+}
+.voice-glow {
+  filter: drop-shadow(0 0 10px var(--a));
+}
+/* The clip cuts the outline: inside it, it stays visible. */
+.voice-hex:focus-visible {
+  outline-offset: -10px;
+  outline-color: var(--color-white);
+}
+@keyframes voice-floor {
+  to {
+    background-position: 0 34px, 0 0;
+  }
+}
+@keyframes voice-glitch {
+  0%, 92%, 97%, 100% { translate: 0; }
+  93% { translate: -4px 1px; text-shadow: 7px 0 var(--a), -7px 0 var(--b); }
+  95% { translate: 3px -1px; }
+}

@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Opens phx-web: starts the site and phx's engine if they are off, then opens the window.
+# phx-web          open        phx-web stop     turn off        phx-web log      follow the log
+# phx-web foco     open in focus mode (bspwm)    phx-web build    (re)build the production site
+# The site is served from its production build (next start). After changing web code, run `phx-web build`.
+set -u
+repo="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+dir="${PHX_WEB_DIR:-$repo/web}"
+export PHX_DIR="${PHX_DIR:-$repo}"
+port="${PHX_WEB_PORT:-3000}"
+unit="${PHX_WEB_UNIT:-phx-web}"
+url="http://localhost:$port"
+state="$HOME/.local/state/phoenix-a"
+log="$state/$unit-next.log"
+export PATH="$HOME/.local/bin:$PATH"
+
+say() { echo "$1"; command -v notify-send >/dev/null && notify-send -a phx-web "phx-web" "$1"; true; }
+die() { say "$1"; exit 1; }
+# Asked through the site, as the page does; the first call starts the engine. The stream never ends, so one line is enough.
+engine_up() {
+  local line pid ok=1
+  exec 8< <(exec curl -sfN -m 20 "$url/api/phx/events" 2>/dev/null); pid=$!
+  while IFS= read -r line <&8; do [[ $line == data:* ]] && { ok=0; break; }; done
+  kill "$pid" 2>/dev/null; exec 8<&-
+  return $ok
+}
+
+window_args=()
+case "${1:-open}" in
+  foco) window_args=(--foco) ;;
+  stop) systemctl --user stop "$unit"; exit ;;
+  log) exec tail -n 40 -f "$log" ;;
+  build) cd "$dir" && exec bun run build ;;
+  open) ;;
+  *) echo "usage: phx-web [open|foco|stop|log|build]"; exit 2 ;;
+esac
+
+[ -d "$dir/node_modules" ] || die "Falta instalar o phx-web: cd $dir && bun install"
+[ -d "$dir/.next" ] || die "Falta o build de produção: phx-web build (ou: cd $dir && bun run build)"
+mkdir -p "$state"
+exec 9>"$state/$unit.lock"; flock -w 60 9 || die "Outra abertura ainda está em andamento."
+
+if ! systemctl --user is-active -q "$unit"; then
+  ss -ltnH "sport = :$port" | grep -q . && die "A porta $port está em uso por outro programa. Feche-o e tente de novo."
+  say "Iniciando o site e o motor…"
+  systemd-run --user --quiet --unit="$unit" --collect -p WorkingDirectory="$dir" \
+    -p StandardOutput=append:"$log" -p StandardError=append:"$log" \
+    -E PATH="$PATH" -E PHX_DIR="$PHX_DIR" ${PHX_WEB_BOOKS:+-E PHX_WEB_BOOKS="$PHX_WEB_BOOKS"} ${PHX_CWD:+-E PHX_CWD="$PHX_CWD"} \
+    ${DISPLAY:+-E DISPLAY="$DISPLAY"} ${XAUTHORITY:+-E XAUTHORITY="$XAUTHORITY"} \
+    bun run start 9>&- || die "Não consegui iniciar o site. Veja: phx-web log"
+fi
+
+for _ in $(seq 60); do
+  curl -sf -o /dev/null -m 5 "$url/" && ok=1 && break
+  systemctl --user is-active -q "$unit" || break
+  sleep 0.5
+done
+[ -n "${ok:-}" ] || die "O site não respondeu. Veja: phx-web log"
+
+engine_up || engine_up || say "O site abriu, mas o motor não respondeu. Veja: $state/phx-web.log"
+
+[ -n "${PHX_WEB_NO_WINDOW:-}" ] && { echo "pronto: $url"; exit; }
+# The system's Electron, the newest one; $PHX_WEB_ELECTRON picks another. Without it, Chrome or the default browser.
+electron="${PHX_WEB_ELECTRON:-$(compgen -c electron | grep -xE 'electron[0-9]*' | sort -V | tail -n 1)}"
+if [ -n "$electron" ] && command -v "$electron" >/dev/null; then
+  PHX_WEB_URL="$url" setsid -f "$electron" "$dir/electron" "${window_args[@]}" >>"$state/$unit-window.log" 2>&1 9>&-
+elif [ -n "${window_args[*]}" ]; then
+  die "O modo foco precisa do Electron, que não encontrei."
+elif command -v google-chrome-stable >/dev/null; then
+  setsid -f google-chrome-stable --app="$url" >/dev/null 2>&1 9>&-
+else
+  setsid -f xdg-open "$url" >/dev/null 2>&1 9>&-
+fi

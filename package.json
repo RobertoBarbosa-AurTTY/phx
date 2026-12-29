@@ -1,0 +1,36 @@
+{
+  "name": "phoenix-a",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "bun run src/main.tsx",
+    "prepare": "git config core.hooksPath scripts/hooks || true",
+    "check": "bun run scripts/check.ts",
+    "audit": "bun run scripts/audit.ts",
+    "attack": "bun run scripts/attack.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "test:e2e": "bun test ./e2e/flow.e2e.ts",
+    "test:window": "bun test ./e2e/window.e2e.ts",
+    "bench": "bun run src/bench/run.ts",
+    "start": "bun run src/main.tsx"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.17.4",
+    "ink": "^8.0.0",
+    "react": "^19.3.1",
+    "string-width": "^9.0.0",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "@types/react": "^19.3.3",
+    "playwright-core": "1.66.1",
+    "typescript": "^7.0.2"
+  },
+  "bin": {
+    "phx": "src/main.tsx"
+  }
+}

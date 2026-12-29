@@ -1,0 +1,105 @@
+import { describe, expect, test } from "bun:test";
+import type { Block, Tab } from "../state/types.js";
+import { BRIEF_CHARS, estimateTokens, planRoll, rollLimit, sessionBrief, shouldRoll } from "./roll.js";
+
+function tab(over: Partial<Tab> = {}): Tab {
+  return {
+    id: "t",
+    cwd: "/proj",
+    name: "proj",
+    sessionId: "s1",
+    blocks: [],
+    busy: false,
+    thinking: false,
+    queue: [],
+    pendingContext: [],
+    mcp: [],
+    slashCommands: [],
+    contextFiles: [],
+    tasks: [],
+    tokensIn: 0,
+    tokensOut: 0,
+    cacheRead: 0,
+    contextUsed: 0,
+    contextWindow: 200_000,
+    mode: "agent",
+    alwaysAllow: [],
+    ...over,
+  };
+}
+
+const user = (id: string, text: string): Block => ({ kind: "user", id, text });
+const answer = (id: string, text: string): Block => ({ kind: "text", id, text });
+
+describe("rollLimit", () => {
+  test("cached models roll at 80k, and sooner when the window is smaller", () => {
+    expect(rollLimit(200_000, true)).toBe(80_000);
+    expect(rollLimit(100_000, true)).toBe(50_000);
+  });
+  test("the free model rolls at 40k because every token is resent", () => {
+    expect(rollLimit(200_000, false)).toBe(40_000);
+  });
+});
+
+describe("shouldRoll", () => {
+  const two: Block[] = [user("u1", "fix the cache"), answer("a1", "done"), user("u2", "and the test?")];
+
+  test("a short or unstarted session keeps going", () => {
+    expect(shouldRoll(tab({ blocks: two, contextUsed: 90_000, sessionId: undefined }))).toBe(false);
+    expect(shouldRoll(tab({ blocks: [user("u1", "hi")], contextUsed: 90_000 }))).toBe(false);
+    expect(shouldRoll(tab({ blocks: two, contextUsed: 20_000 }))).toBe(false);
+  });
+
+  test("past the cap, the next message opens a new session", () => {
+    expect(shouldRoll(tab({ blocks: two, contextUsed: 80_000 }))).toBe(true);
+    expect(shouldRoll(tab({ blocks: two, contextUsed: 40_000 }), false)).toBe(true);
+    expect(shouldRoll(tab({ blocks: two, contextUsed: 40_000, permission: { requestId: "r", toolName: "Bash", toolUseId: "t", input: {} } }))).toBe(false);
+  });
+
+  test("without a reported size, the transcript is estimated, and an old era does not count", () => {
+    const huge = (id: string): Block => ({ kind: "tool", id, name: "Read", input: {}, status: "ok", startedAt: 1, expanded: false, result: "x".repeat(100_000) });
+    const blocks = [user("u0", "before"), huge("t1"), huge("t2"), user("u1", "middle"), user("u2", "and now?")];
+    expect(estimateTokens(blocks)).toBeGreaterThan(40_000);
+    expect(shouldRoll(tab({ blocks }), false)).toBe(true);
+    expect(shouldRoll(tab({ blocks, foldedAt: "t2" }), false)).toBe(false);
+  });
+});
+
+describe("sessionBrief", () => {
+  test("keeps the goal, the latest ask, the files and the open task, and drops the tool body", () => {
+    const blocks: Block[] = [
+      user("u1", "I want the stable prefix cache"),
+      { kind: "tool", id: "rd", name: "Read", input: { file_path: "/proj/src/lib/prune.ts" }, status: "ok", startedAt: 1, expanded: false, result: "HUGE CONTENT ".repeat(500) },
+      answer("a1", "The prefix is frozen now. The next step is the test."),
+      user("u2", "go ahead and test"),
+    ];
+    const brief = sessionBrief(blocks, {
+      cwd: "/proj",
+      tasks: [{ content: "run the tests", status: "pending" }],
+      foldedBrief: undefined,
+    });
+    expect(brief).toBeDefined();
+    expect(brief!.length).toBeLessThanOrEqual(BRIEF_CHARS);
+    expect(brief).toContain("Goal: I want the stable prefix cache");
+    expect(brief).toContain("Latest request: go ahead and test");
+    expect(brief).toContain("src/lib/prune.ts");
+    expect(brief).toContain("run the tests");
+    expect(brief).not.toContain("HUGE CONTENT");
+  });
+
+  test("a long era still fits in the cap", () => {
+    const blocks: Block[] = [user("u1", "a".repeat(5_000)), answer("a1", "b".repeat(5_000)), user("u2", "c".repeat(5_000))];
+    const brief = sessionBrief(blocks, { cwd: "/proj", tasks: [], foldedBrief: undefined })!;
+    expect(brief.length).toBeLessThanOrEqual(BRIEF_CHARS);
+  });
+});
+
+describe("planRoll", () => {
+  test("the notice names the size and carries the same brief", () => {
+    const blocks: Block[] = [user("u1", "first"), answer("a1", "ok"), user("u2", "second")];
+    const plan = planRoll(tab({ blocks, contextUsed: 91_000 }));
+    expect(plan?.brief).toContain("Latest request: second");
+    expect(plan?.notice).toContain("91k");
+    expect(plan?.notice).toContain(plan?.brief ?? "");
+  });
+});

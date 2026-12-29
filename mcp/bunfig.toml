@@ -1,0 +1,2 @@
+# Passed with --config to phx itself (src/main.tsx, the `phx` command) and its MCPs (src/lib/bunMcp.ts). They start in the user's project, and without it Bun
+# would load that project's bunfig.toml, whose `preload` runs code. Empty on purpose.

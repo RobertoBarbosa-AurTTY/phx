@@ -1,0 +1,3 @@
+# web/studio is its own project, tested with vitest: cd web/studio && npm test
+[test]
+pathIgnorePatterns = ["web/studio/**"]

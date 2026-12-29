@@ -1,0 +1,21 @@
+[project]
+name = "phx-knowledge"
+version = "0.1.0"
+description = "Knowledge Engine of Phoenix A: hybrid search over the user's books, served to Claude as an MCP"
+requires-python = ">=3.11"
+dependencies = [
+  "fastembed>=0.10",
+  "numpy>=2",
+  "pypdfium2>=5",
+  "mcp>=2.4,<3",
+]
+
+[project.scripts]
+phx-knowledge = "phx_knowledge.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["phx_knowledge"]
