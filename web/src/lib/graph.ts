@@ -30,16 +30,16 @@ export interface Subject extends MapNode {
 /** `tree` is the table of contents; `same` joins texts with the same meaning, with the words both share. */
 export type Graph = MapData<Subject>;
 
-/** What Claude Code remembers (read-memory.ts): project > memory > its paragraphs. */
+/** What Claude Code and phx remember (read-memory.ts): project > memory > its paragraphs or sections. */
 export interface MemoryNode extends MapNode {
-  /** user, feedback, project or reference; undefined on a project. */
+  /** user, feedback, project or reference (Claude), estado or conversa (phx); undefined on a project. */
   type?: string;
   text: string;
   /** The project's folder or the memory's file. */
   path: string;
   /** Last change, ms since the epoch. */
   changed?: number;
-  /** Whether MEMORY.md lists it: only the list is loaded in every conversation. */
+  /** Whether MEMORY.md lists it: only the list is loaded in every conversation. Undefined on phx's memory. */
   listed?: boolean;
 }
 export type MemoryMapData = MapData<MemoryNode>;

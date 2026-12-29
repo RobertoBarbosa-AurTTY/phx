@@ -34,7 +34,7 @@ const SAVED = "phx.learning.map";
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const memoryColor = (n: MemoryNode) => (n.depth ? (MEMORY_TYPE[n.type ?? ""]?.color ?? DIM) : "var(--color-accent)");
 
-/** The three maps in the same place: what the books hold, what Claude remembers and what is in the context now. */
+/** The three maps in the same place: what the books hold, what Claude and phx remember and what is in the context now. */
 export function Maps() {
   const [name, setName] = useState<Name>();
   const [data, setData] = useState<Partial<Data>>({});
@@ -110,8 +110,8 @@ export function Maps() {
         {...common}
         data={memory}
         noun="memória"
-        note={memory ? `${plural(all.length, "memória", "memórias")} em ${plural(projects, "projeto", "projetos")} · ${plural(memory.same.length, "ligação", "ligações")}` : "o que o Claude guarda entre as conversas"}
-        empty="O Claude ainda não guardou nenhuma memória."
+        note={memory ? `${plural(all.length, "memória", "memórias")} em ${plural(projects, "projeto", "projetos")} · ${plural(memory.same.length, "ligação", "ligações")}` : "o que o Claude e o phx guardam entre as conversas"}
+        empty="Nenhuma memória guardada ainda."
         colorOf={memoryColor}
         legend={[{ color: "var(--color-accent)", text: "pasta" }, ...Object.entries(MEMORY_TYPE).flatMap(([type, l]) => (all.some((n) => n.type === type) ? [l] : []))]}
         details={(id, onOpen) => <MemoryDetails data={memory!} id={id} colorOf={memoryColor} onOpen={onOpen} />}

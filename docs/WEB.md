@@ -64,7 +64,7 @@ There is no login and the chat runs commands, so only a page of this server, on 
 | `/api/phx/files`, `/api/phx/image` | files for the `@` menu; pictures of the chat | engine |
 | `/api/conversations`, `/api/history`, `/api/agents` | saved conversations; today's requests and closed tickets; agents | engine, `fromEngine` |
 | `/api/usage` | today's usage | phx's code, `fromPhx` |
-| `/api/graph` | the maps of learning: `knowledge`, `memory`, `context` | the index, `~/.claude/projects` |
+| `/api/graph` | the maps of learning: `knowledge`, `memory`, `context` | the index, `~/.claude/projects`, `~/.local/share/phoenix-a/memory` |
 | `/api/library/books`, `/api/library/search`, `/api/library/<slug>` | add and index books, search them, contents and pages | the index, phx's Python |
 | `/api/architecture`, `/api/architecture/icon` | the drawing and the screens in `docs/` of the tab's folder; logos | that folder |
 | `/api/voice` | hears and speaks | `voice/phx_voice.py`, kept running |

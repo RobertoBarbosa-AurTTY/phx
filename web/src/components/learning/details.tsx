@@ -104,6 +104,8 @@ export const MEMORY_TYPE: Record<string, { color: string; text: string }> = {
   feedback: { color: "var(--color-yellow)", text: "como trabalhar com você" },
   project: { color: "var(--color-blue)", text: "projeto" },
   reference: { color: "var(--color-purple)", text: "referência" },
+  estado: { color: "var(--color-red)", text: "onde paramos" },
+  conversa: { color: "var(--color-text)", text: "conversa" },
 };
 
 export function MemoryDetails({ data, id, colorOf, onOpen }: DetailsProps<MemoryNode>) {
@@ -120,7 +122,7 @@ export function MemoryDetails({ data, id, colorOf, onOpen }: DetailsProps<Memory
         </p>
       )}
       {n.text && <p className="mt-2 border-l-2 border-line pl-2 break-words whitespace-pre-line text-text">{n.text}</p>}
-      {n.depth === 1 && !n.listed && <p className="mt-2 text-yellow">Fora do MEMORY.md: o Claude não vê que ela existe ao começar uma conversa.</p>}
+      {n.depth === 1 && n.listed === false && <p className="mt-2 text-yellow">Fora do MEMORY.md: o Claude não vê que ela existe ao começar uma conversa.</p>}
       {related.length > 0 && (
         <Group title="ligada a">
           {related.map((r) => (
