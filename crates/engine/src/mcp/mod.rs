@@ -21,7 +21,7 @@ pub fn main(name: &str) -> ExitCode {
         eprintln!("phx has no MCP server called {name}");
         return ExitCode::FAILURE;
     };
-    let served = tokio::runtime::Runtime::new().map_err(Into::into).and_then(|runtime| runtime.block_on(server.serve()));
+    let served = tokio::runtime::Runtime::new().and_then(|runtime| runtime.block_on(server.serve()));
     match served {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

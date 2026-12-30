@@ -26,8 +26,7 @@ pub struct Line {
     pub id: u64,
     pub text: String,
     pub level: Level,
-    /// The lines of one entry (a message and its stack trace) share it.
-    entry: u64,
+    pub entry: u64,
 }
 
 fn matches(re: &LazyLock<Regex>, text: &str) -> bool {

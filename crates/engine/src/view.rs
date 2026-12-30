@@ -48,6 +48,7 @@ impl Engine {
                 id: l.id,
                 text: phx_base::text::head(&l.text, LONG_LINE).into(),
                 level: l.level,
+                entry: l.entry,
             };
             l.lines[from..].iter().map(line).collect()
         });
@@ -112,6 +113,7 @@ impl Engine {
             agent: agent.unwrap_or_else(|| AgentName { id: String::new(), name: "Default".into() }),
             details: self.settings.details,
             redact: self.settings.redact,
+            tickets: self.settings.tickets,
             limits: match (model::is_grok(name), paid || free) {
                 (true, _) => self.grok_limits.clone(),
                 (_, true) => None,
@@ -212,6 +214,7 @@ fn tab_info(t: &Tab) -> TabInfo {
         permission: t.permission.as_ref().map(|p| Asking {
             request_id: p.request_id.clone(),
             tool_name: p.tool.clone(),
+            tool_id: p.tool_id.clone(),
             input: p.input.clone(),
             description: p.description.clone(),
             editable: edits::editable_field(&p.input, &p.tool),

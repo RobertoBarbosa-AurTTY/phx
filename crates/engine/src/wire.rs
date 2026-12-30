@@ -73,6 +73,7 @@ pub struct AppInfo {
     pub agent: AgentName,
     pub details: bool,
     pub redact: bool,
+    pub tickets: bool,
     /// Of the plan of the model in use.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limits: Option<PlanLimits>,
@@ -91,6 +92,8 @@ pub struct AppInfo {
 pub struct Asking {
     pub request_id: String,
     pub tool_name: String,
+    /// Its block in the chat.
+    pub tool_id: String,
     pub input: Input,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -234,6 +237,8 @@ pub struct LogLine {
     pub id: u64,
     pub text: String,
     pub level: Level,
+    /// The lines of one entry (a message and its stack trace) share it.
+    pub entry: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -473,6 +478,13 @@ pub enum Ask {
     Unqueue {
         tab: String,
         index: usize,
+    },
+    /// The user's version of code in the chat: block `n` of an answer or, without `n`, an edit that already ran.
+    Rewrite {
+        tab: String,
+        id: String,
+        n: Option<usize>,
+        text: String,
     },
     /// A button: `tab:2`, `undo:b7`, `flow:run:b9`…
     Action {

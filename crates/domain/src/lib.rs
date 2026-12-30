@@ -4,6 +4,7 @@ pub mod always_ask;
 pub mod aside;
 pub mod conversations;
 pub mod edits;
+pub mod fences;
 pub mod flows;
 pub mod history;
 pub mod memory;

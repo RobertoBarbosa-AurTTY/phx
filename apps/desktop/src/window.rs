@@ -153,7 +153,13 @@ mod tests {
     fn only_its_own_page_stays_in_the_window() {
         let ours = |url: &str| is_ours(&Url::parse(url).unwrap());
         assert!(ours("tauri://localhost/memory?library") && ours("tauri://localhost/m3/index.html"));
-        for other in ["https://example.com/", "file:///etc/passwd", "http://localhost:3000/", "tauri://evil/", "phx://localhost/image"] {
+        for other in [
+            "https://example.com/",
+            "file:///etc/passwd",
+            "http://localhost:3000/",
+            "tauri://evil/",
+            "phx://localhost/image",
+        ] {
             assert!(!ours(other), "{other}");
         }
     }

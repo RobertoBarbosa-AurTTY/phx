@@ -3,9 +3,10 @@ use crate::settings::EFFORTS;
 use crate::{Engine, MAX_TABS, Refused, saved_conversations};
 use phx_base::{env, paths, shell};
 use phx_domain::state::{Agent, Block, Mode, Tab};
-use phx_domain::{edits, history, model, tickets};
+use phx_domain::{edits, fences, history, model, tickets};
 use phx_models::choices;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tokio::sync::oneshot;
 
 const WAIT: &str = "wait for the answer to finish (or stop it) first";
@@ -120,6 +121,27 @@ impl Engine {
         if !done.skipped.is_empty() {
             self.error(format!("not undone (the file changed since): {}", done.skipped.join(", ")));
         }
+    }
+
+    /// The user's version of code in the chat; the model hears of it with the next message.
+    pub(crate) fn rewrite(&mut self, id: &str, n: Option<usize>, text: &str) -> Result<(), Refused> {
+        let tab = self.tab_mut();
+        let cwd = tab.cwd.clone();
+        let block = tab.blocks.iter_mut().find(|b| b.id() == id).ok_or("This message is gone.")?;
+        let what = match (Arc::make_mut(block), n) {
+            (Block::Text(answer), Some(n)) => {
+                answer.text = fences::replace_code(&answer.text, n, text).ok_or("This code is gone.")?;
+                "adjusted a code block of your answer. Their version:".to_string()
+            }
+            (Block::Tool(tool), None) => {
+                edits::rewrite_edit(tool, &cwd, text)?;
+                let file = tool.input.get("file_path").and_then(|f| f.as_str()).unwrap_or_default();
+                format!("edited {} after your change. The snippet is now:", paths::relative_to(&cwd, file.as_ref()))
+            }
+            _ => return Err("This cannot be edited.".into()),
+        };
+        tab.pending_context.push(format!("[The user manually {what}\n```\n{text}\n```]"));
+        Ok(())
     }
 
     // ---- tabs

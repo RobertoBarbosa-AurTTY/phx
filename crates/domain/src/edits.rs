@@ -156,6 +156,36 @@ pub fn with_edited_field(input: &Input, tool: &str, value: &str) -> Option<Input
     Some(input)
 }
 
+/// Writes the user's version of an edit that already ran. Only while its text is still in the file, and only once there:
+/// anything else could overwrite the wrong place.
+pub fn rewrite_edit(tool: &mut ToolBlock, cwd: &Path, text: &str) -> Result<(), String> {
+    let path = edited_path(cwd, &tool.name, &tool.input).ok_or("This is not an edit of a file.")?;
+    let shown = paths::relative_to(cwd, &path);
+    let was = editable_field(&tool.input, &tool.name);
+    let read = content_of(&path).map_err(|e| format!("could not read {shown}: {e}"))?;
+    let now = read.ok_or_else(|| format!("{shown} no longer exists"))?;
+    let now = String::from_utf8(now).map_err(|_| format!("{shown} is not text"))?;
+    let next = if tool.name == "Write" && now == was {
+        text.to_string()
+    } else if tool.name == "Edit" && !was.is_empty() && now.matches(&was).count() == 1 {
+        now.replacen(&was, text, 1)
+    } else {
+        return Err(format!("{shown} changed since this edit: not saved, so nothing is lost"));
+    };
+    files::write(&path, &next).map_err(|e| format!("could not save {shown}: {e}"))?;
+    if let Some(input) = with_edited_field(&tool.input, &tool.name, text) {
+        tool.input = input;
+    }
+    if let Some(diff) = &mut tool.diff {
+        let whole = diff.added.join("\n");
+        diff.added = lines(&if diff.hidden == 0 { whole.replacen(&was, text, 1) } else { text.into() });
+    }
+    if let Some(snapshot) = &mut tool.snapshot {
+        snapshot.after = Some(Some(next.into_bytes()));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,6 +253,31 @@ mod tests {
         assert_eq!(fs::read_to_string(dir.path().join("edited")).unwrap(), "before");
         assert!(!dir.path().join("made").exists());
         assert_eq!(fs::read_to_string(dir.path().join("touched")).unwrap(), "mine");
+    }
+
+    #[test]
+    fn an_edit_is_rewritten_only_where_it_still_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.rs");
+        fs::write(&file, "let x = 2;\nlet y = 3;\n").unwrap();
+        let mut tool = ToolBlock {
+            id: "t".into(),
+            name: "Edit".into(),
+            input: input(json!({"file_path": "a.rs", "old_string": "1", "new_string": "2"})),
+            status: ToolStatus::Ok,
+            result: None,
+            started_at: 0,
+            duration_ms: None,
+            diff: Some(Diff { file: "a.rs".into(), added: vec!["let x = 2;".into()], ..Diff::default() }),
+            snapshot: None,
+            undone: false,
+        };
+        rewrite_edit(&mut tool, dir.path(), "42").unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "let x = 42;\nlet y = 3;\n");
+        assert_eq!(tool.diff.as_ref().unwrap().added, ["let x = 42;"]);
+        fs::write(&file, "42 42").unwrap();
+        assert!(rewrite_edit(&mut tool, dir.path(), "0").is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "42 42");
     }
 
     #[test]

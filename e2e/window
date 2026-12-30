@@ -4,7 +4,8 @@
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 app="${PHX_DESKTOP:-$repo/target/debug/phx-desktop}"
-home="$(mktemp -d)"
+# Not in /tmp: phx leaves the conversations of there out of the history.
+home="$(mktemp -d /var/tmp/phx-e2e.XXXXXX)"
 mkdir -p "$home/bin" "$home/projects/demo" "$home/run"
 chmod 700 "$home/run"
 ln -s "$repo/crates/engine/tests/fake_claude.py" "$home/bin/claude"

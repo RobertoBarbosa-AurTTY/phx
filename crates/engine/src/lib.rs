@@ -9,12 +9,12 @@ pub mod wire;
 mod claude;
 mod commands;
 mod flows;
-mod logs;
+pub mod logs;
 mod overlay;
 mod panel;
 mod plan;
 mod prompts;
-mod refs;
+pub mod refs;
 mod sessions;
 mod stream;
 mod syncing;
@@ -235,6 +235,15 @@ impl Handle {
             conversations::search(&all, &query).iter().map(|(c, snippet)| listed(c, Some(snippet.clone()))).collect()
         };
         Conversations { cwd, open, list: tokio::task::spawn_blocking(read).await.unwrap_or_default() }
+    }
+
+    /// The entry of a line of the log, whole.
+    pub async fn log_entry(&self, line: u64) -> Option<String> {
+        let read = move |e: &mut Engine| {
+            let log = e.logs.as_ref()?;
+            Some(log.excerpt(log.lines.iter().position(|l| l.id == line)?))
+        };
+        self.get(read).await?
     }
 
     pub async fn agents(&self) -> Vec<AgentFile> {

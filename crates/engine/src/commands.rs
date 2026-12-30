@@ -103,7 +103,8 @@ impl Engine {
         | Ask::Resume { tab }
         | Ask::Interrupt { tab }
         | Ask::Permit { tab, .. }
-        | Ask::Unqueue { tab, .. } = &ask
+        | Ask::Unqueue { tab, .. }
+        | Ask::Rewrite { tab, .. } = &ask
             && *tab != self.tab().id
         {
             return Err("Another tab is open now. Try again.".into());
@@ -132,6 +133,7 @@ impl Engine {
                     self.unqueue(i, index);
                 }
             }
+            Ask::Rewrite { id, n, text, .. } => self.rewrite(&id, n, &text)?,
             Ask::Action { id } => self.action(&id)?,
             Ask::Open { id } => self.open_any(&id)?,
             Ask::Agent { id } => {
