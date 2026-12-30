@@ -83,6 +83,7 @@ pub struct Logs {
     pub tests: bool,
     pub live: bool,
     pub lines: Vec<Line>,
+    first_id: u64,
     last_id: u64,
     entries: u64,
     /// Dropped to end the program.
@@ -91,7 +92,8 @@ pub struct Logs {
 
 impl Logs {
     /// Starts following; what it says comes in the channel and must be given to [`Logs::take`].
-    pub fn follow(spec: &str, container: bool, tests: bool, cwd: &Path) -> (Self, mpsc::Receiver<LogEvent>) {
+    /// `from`: the last id used by the log before this one.
+    pub fn follow(spec: &str, container: bool, tests: bool, cwd: &Path, from: u64) -> (Self, mpsc::Receiver<LogEvent>) {
         let mut command = shell::command(if container { "docker" } else { "sh" });
         if container {
             command.args(["logs", "-f", "--tail", "300", "--", spec]);
@@ -128,8 +130,16 @@ impl Logs {
                 }
             }
         });
-        let logs =
-            Self { spec: spec.into(), tests, live: true, lines: vec![], last_id: 0, entries: 0, _stop: Some(stop) };
+        let logs = Self {
+            spec: spec.into(),
+            tests,
+            live: true,
+            lines: vec![],
+            first_id: from,
+            last_id: from,
+            entries: 0,
+            _stop: Some(stop),
+        };
         (logs, events)
     }
 
@@ -165,6 +175,11 @@ impl Logs {
         if self.lines.len() > MAX_LINES + 500 {
             self.lines.drain(..500);
         }
+    }
+
+    /// Tells it from the others.
+    pub fn serial(&self) -> u64 {
+        self.first_id
     }
 
     pub fn clear(&mut self) {
@@ -215,8 +230,16 @@ mod tests {
     use super::*;
 
     fn of(lines: &[&str]) -> Logs {
-        let mut logs =
-            Logs { spec: "x".into(), tests: false, live: true, lines: vec![], last_id: 0, entries: 0, _stop: None };
+        let mut logs = Logs {
+            spec: "x".into(),
+            tests: false,
+            live: true,
+            lines: vec![],
+            first_id: 0,
+            last_id: 0,
+            entries: 0,
+            _stop: None,
+        };
         lines.iter().for_each(|l| logs.take(LogEvent::Line(l.to_string())));
         logs
     }
@@ -262,13 +285,13 @@ mod tests {
 
     #[tokio::test]
     async fn follows_a_command_and_ends_it() {
-        let (mut logs, mut events) = Logs::follow("echo a; echo b >&2; exit 3", false, true, Path::new("/"));
+        let (mut logs, mut events) = Logs::follow("echo a; echo b >&2; exit 3", false, true, Path::new("/"), 0);
         while let Some(event) = events.recv().await {
             logs.take(event);
         }
         let last = logs.lines.last().unwrap();
         assert!(!logs.live && logs.lines.len() == 3 && last.text == "[logs] exited (code 3)");
-        let (logs, mut events) = Logs::follow("echo a; sleep 30", false, false, Path::new("/"));
+        let (logs, mut events) = Logs::follow("echo a; sleep 30", false, false, Path::new("/"), 0);
         assert_eq!(events.recv().await, Some(LogEvent::Line("a".into())));
         drop(logs);
         assert_eq!(tokio::time::timeout(Duration::from_secs(5), events.recv()).await.unwrap(), None);

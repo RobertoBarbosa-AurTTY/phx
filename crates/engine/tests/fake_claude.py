@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""A stand-in for `claude` in the end-to-end tests: speaks just enough stream-json for phx.
+
+Each user message gets one streamed answer. Markers in the message pick the behaviour:
+  #slow     stream for about 3 s
+  #forever  stream until phx interrupts (esc)
+  #perm     ask permission for a Bash call first, then answer "allowed" or "denied"
+  #push     the same, for a git push
+  #steps    work for about 1 s, then take in what was sent meanwhile, as the real CLI does between two steps
+A user message sent during a turn waits; cancel_async_message drops it.
+  #team     start two agents in the background: one ends in the turn, the other goes on after it
+  #endteam  that other one ends
+Everything phx sends (argv, user messages, control messages) is appended to $FAKE_LOG as JSON
+lines, and each turn is written to the session transcript under $HOME/.claude/projects like the
+real CLI does, usage included, so phx can reopen it.
+Any call that is not a stream-json session (claude --version, claude -p /usage) exits at once.
+"""
+import json
+import os
+import queue
+import re
+import sys
+import threading
+import time
+import uuid
+
+if "--input-format" not in sys.argv:
+    sys.exit(0)
+
+LOG = os.environ.get("FAKE_LOG")
+argv = sys.argv[1:]
+sid = argv[argv.index("--resume") + 1] if "--resume" in argv else str(uuid.uuid4())
+transcript_dir = os.path.join(os.path.expanduser("~"), ".claude", "projects", re.sub(r"[^a-zA-Z0-9]", "-", os.getcwd()))
+os.makedirs(transcript_dir, exist_ok=True)
+transcript = os.path.join(transcript_dir, sid + ".jsonl")
+
+
+def log(entry):
+    if LOG:
+        with open(LOG, "a") as f:
+            f.write(json.dumps(entry) + "\n")
+
+
+def out(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+# A resumed session goes on from its last record, like the real one.
+last_uuid = None
+if os.path.exists(transcript):
+    with open(transcript) as f:
+        for line in f:
+            last_uuid = json.loads(line).get("uuid", last_uuid)
+
+
+def record(obj):
+    global last_uuid
+    obj = {"uuid": str(uuid.uuid4()), **obj, "parentUuid": last_uuid}
+    last_uuid = obj["uuid"]
+    with open(transcript, "a") as f:
+        f.write(json.dumps(obj) + "\n")
+
+
+def text_of(content):
+    if isinstance(content, str):
+        return content
+    return " ".join(p.get("text", "") for p in content if isinstance(p, dict) and p.get("type") == "text")
+
+
+log({"argv": argv, "session": sid})
+
+inbox = queue.Queue()
+
+
+def reader():
+    for line in sys.stdin:
+        try:
+            inbox.put(json.loads(line))
+        except ValueError:
+            pass
+    inbox.put(None)
+
+
+threading.Thread(target=reader, daemon=True).start()
+
+busy = False
+pending = []  # user messages that arrived during a turn, not taken in yet
+turn = 0
+
+
+def poll():
+    """Control messages that arrived while streaming; user messages are kept for later."""
+    got = []
+    while True:
+        try:
+            m = inbox.get_nowait()
+        except queue.Empty:
+            return got
+        if m is None:
+            sys.exit(0)
+        if m.get("type") == "user":
+            log({"user_while_busy": text_of(m["message"]["content"])})
+            pending.append(m)
+        elif m.get("request", {}).get("subtype") == "cancel_async_message":
+            cancel(m)
+        else:
+            got.append(m)
+
+
+def replay(m):
+    out({"type": "user", "isReplay": True, "uuid": m.get("uuid"), "message": m["message"]})
+
+
+def cancel(m):
+    wanted = m["request"]["message_uuid"]
+    found = any(p.get("uuid") == wanted for p in pending)
+    pending[:] = [p for p in pending if p.get("uuid") != wanted]
+    log({"cancel": found})
+    out({"type": "control_response", "response": {"subtype": "success", "request_id": m.get("request_id"), "response": {"cancelled": found, "message_uuid": wanted}}})
+
+
+def interrupted(msgs):
+    for m in msgs:
+        if m.get("type") == "control_request" and m.get("request", {}).get("subtype") == "interrupt":
+            log({"control": "interrupt"})
+            out({"type": "control_response", "response": {"subtype": "success", "request_id": m.get("request_id")}})
+            return True
+    return False
+
+
+def finish(text, is_error=False):
+    global turn
+    turn += 1
+    usage = {"input_tokens": 10, "cache_read_input_tokens": 5000 * turn, "cache_creation_input_tokens": 100, "output_tokens": 50}
+    mid = str(uuid.uuid4())
+    if text:
+        out({"type": "assistant", "message": {"id": mid, "content": [{"type": "text", "text": text}], "usage": usage}})
+        record({"type": "assistant", "sessionId": sid, "message": {"id": mid, "role": "assistant", "content": [{"type": "text", "text": text}], "usage": usage}})
+    out({
+        "type": "result",
+        "subtype": "error_during_execution" if is_error else "success",
+        "session_id": sid,
+        "is_error": is_error,
+        "result": "" if is_error else text,
+        "usage": usage,
+    })
+
+
+def stream(words, forever=False):
+    """Streams text deltas; False if phx interrupted it."""
+    mid = str(uuid.uuid4())
+    out({"type": "stream_event", "event": {"type": "message_start", "message": {"id": mid, "usage": {"input_tokens": 10}}}})
+    out({"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}})
+    i = 0
+    while forever or i < words:
+        out({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "word%d " % i}}})
+        i += 1
+        time.sleep(0.01)
+        if interrupted(poll()):
+            return False
+    return True
+
+
+def ask_permission(command="ls"):
+    tool_id = "toolu_" + uuid.uuid4().hex[:12]
+    out({"type": "assistant", "message": {"id": str(uuid.uuid4()), "content": [{"type": "tool_use", "id": tool_id, "name": "Bash", "input": {"command": command}}]}})
+    req = str(uuid.uuid4())
+    out({"type": "control_request", "request_id": req, "request": {"subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": tool_id, "input": {"command": command}}})
+    while True:
+        for m in poll():
+            if m.get("type") == "control_response":
+                decision = m.get("response", {}).get("response", {}).get("behavior")
+                log({"permission": decision})
+                out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tool_id, "content": "file.txt", "is_error": decision != "allow"}]}})
+                return decision
+            if interrupted([m]):
+                return None
+        time.sleep(0.02)
+
+
+def run_turn(msg):
+    text = text_of(msg["message"]["content"])
+    log({"user": text})
+    record({"type": "user", "sessionId": sid, **({"uuid": msg["uuid"]} if msg.get("uuid") else {}), "message": {"role": "user", "content": text}})
+    out({"type": "system", "subtype": "init", "session_id": sid, "model": "fake", "mcp_servers": [], "slash_commands": []})
+    if "#team" in text:
+        for name, doing in (("reader", "Reading a.txt"), ("tester", "Running tests")):
+            task = {"type": "system", "task_id": name, "tool_use_id": "toolu_" + name}
+            out({**task, "subtype": "task_started", "task_type": "local_agent", "subagent_type": name, "description": "work of " + name, "is_backgrounded": True})
+            out({**task, "subtype": "task_progress", "description": doing, "last_tool_name": "Read", "usage": {"tool_uses": 1}})
+    if "#team" in text or "#endteam" in text:
+        done = "reader" if "#team" in text else "tester"
+        out({"type": "system", "subtype": "task_notification", "task_id": done, "status": "completed", "summary": "report of " + done})
+    if "#perm" in text or "#push" in text:
+        decision = ask_permission("git push" if "#push" in text else "ls")
+        if decision is None:
+            return finish("", is_error=True)
+        return finish("allowed" if decision == "allow" else "denied")
+    replay(msg)
+    if "#steps" in text:
+        if not stream(100):
+            return finish("", is_error=True)
+        while pending:
+            taken = pending.pop(0)
+            log({"taken_in": text_of(taken["message"]["content"])})
+            replay(taken)
+    words = 300 if "#slow" in text else 20
+    if not stream(words, forever="#forever" in text):
+        return finish("", is_error=True)
+    finish("answer: " + text.strip().split("\n")[-1][-40:])
+
+
+while True:
+    msg = pending.pop(0) if pending else inbox.get()
+    if msg is None:
+        break
+    if msg.get("type") == "user":
+        run_turn(msg)
+    elif msg.get("type") == "control_request" and msg.get("request", {}).get("subtype") == "cancel_async_message":
+        cancel(msg)
+    elif msg.get("type") == "control_request" and msg.get("request", {}).get("subtype") == "interrupt":
+        log({"control": "interrupt-idle"})
+        out({"type": "control_response", "response": {"subtype": "success", "request_id": msg.get("request_id")}})

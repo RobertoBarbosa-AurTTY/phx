@@ -4,9 +4,34 @@ use crate::stream::Parser;
 use phx_base::{env, process::Talk, shell};
 use phx_domain::session::*;
 use phx_domain::{always_ask, team};
+use phx_models::proxy;
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 use tokio::sync::{mpsc, watch};
+
+/// Who answers inside Claude Code.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Through {
+    #[default]
+    Claude,
+    Deepseek(String),
+    /// `prune`: old tool outputs are cut from each request.
+    Free {
+        model: String,
+        prune: bool,
+    },
+}
+
+impl Through {
+    /// Points Claude Code at phx's proxy.
+    async fn env(&self) -> std::io::Result<Vec<(&'static str, String)>> {
+        match self {
+            Self::Claude => Ok(vec![]),
+            Self::Deepseek(model) => proxy::deepseek_env(model).await,
+            Self::Free { model, prune } => proxy::free_env(model, *prune).await,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Options {
@@ -20,8 +45,7 @@ pub struct Options {
     pub chat: bool,
     /// Added to Claude Code's own system prompt.
     pub system_prompt: String,
-    /// Points it at another model (the proxy).
-    pub env: Vec<(&'static str, String)>,
+    pub through: Through,
     /// Do not read `.env` files.
     pub protect_secrets: bool,
     pub tickets: bool,
@@ -160,12 +184,18 @@ fn start_as(program: &str, options: Options, emit: impl Fn(SessionEvent) + Send 
     if options.agents {
         command.env("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS", team::MAX_TEAM.to_string());
     }
-    command.envs(options.env);
     tokio::spawn(async move {
         let _alive = alive;
-        let mut talk = match Talk::start(command) {
+        let started = options.through.env().await.and_then(|env| {
+            command.envs(env);
+            Talk::start(command)
+        });
+        let mut talk = match started {
             Ok(talk) => talk,
-            Err(e) => return emit(SessionEvent::Exit { error: Some(format!("could not start claude: {e}")) }),
+            Err(e) => {
+                orders.close();
+                return emit(SessionEvent::Exit { error: Some(format!("could not start claude: {e}")) });
+            }
         };
         let mut parser = Parser::default();
         loop {

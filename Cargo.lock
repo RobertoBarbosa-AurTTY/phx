@@ -1220,10 +1220,14 @@ name = "phx-engine"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "chrono",
  "phx-base",
  "phx-domain",
  "phx-models",
+ "phx-pages",
+ "phx-sync",
+ "phx-usage",
  "regex",
  "serde",
  "serde_json",
@@ -1256,14 +1260,9 @@ dependencies = [
 name = "phx-pages"
 version = "0.1.0"
 dependencies = [
- "anyhow",
- "chrono",
  "phx-base",
- "regex",
- "serde",
  "serde_json",
  "tempfile",
- "tokio",
 ]
 
 [[package]]
