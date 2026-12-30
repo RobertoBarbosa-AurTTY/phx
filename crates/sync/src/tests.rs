@@ -318,11 +318,13 @@ fn ticket(id: u32, title: &str) -> String {
 
 #[tokio::test]
 async fn the_same_number_on_two_computers() {
-    for same_title in [false, true] {
+    let note = |uid: &str, title: &str| ticket(1, title).replace("status:", &format!("uid: {uid}\nstatus:"));
+    // Which of the two has the smaller uid is chance.
+    for (same_title, first, second) in [(false, "1", "2"), (false, "2", "1"), (true, "1", "2"), (true, "2", "1")] {
         let (mut a, mut b) = two(Memory::default());
         let other = if same_title { "alfa" } else { "beta" };
-        notes::open(&a.path("tickets"), "alfa", "a", "x").unwrap();
-        notes::open(&b.path("tickets"), other, "b", "x").unwrap();
+        a.write("tickets/T-0001 alfa.md", &note(first, "alfa"));
+        b.write(&format!("tickets/T-0001 {other}.md"), &note(second, other));
         for _ in 0..2 {
             a.sync().await;
             b.sync().await;
@@ -330,7 +332,7 @@ async fn the_same_number_on_two_computers() {
         assert_eq!(a.list("tickets"), b.list("tickets"));
         let mut ids: Vec<u32> = notes::list(&a.path("tickets"), None).iter().map(|t| t.id).collect();
         ids.sort();
-        assert_eq!(ids, [1, 2], "{same_title}");
+        assert_eq!(ids, [1, 2], "{same_title} {first}");
         assert_eq!((a.sync().await.pushed, b.sync().await.pushed), (0, 0));
     }
 }

@@ -4,8 +4,8 @@ use crate::hash_of;
 use crate::store::{Store, Ticket as Remote};
 use chrono::{DateTime, Utc};
 use phx_domain::tickets::{self as notes, Status, Ticket};
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 pub fn row(t: &Ticket, content: String, machine: &str, updated_at: DateTime<Utc>) -> Remote {
@@ -59,19 +59,21 @@ fn goes_up(content: &str, t: &Ticket, r: &Remote, base: Option<&String>, me: &st
     Some(if here == there { me >= r.machine.as_str() } else { here > there })
 }
 
-/// Writes a row as a note; gives it with the number and text it ended up with.
-fn write(folder: &Path, r: &Remote) -> io::Result<(Ticket, String)> {
+/// Writes a row as a note; gives it with the number and text it ended up with. `leaving`: notes whose ticket is about to be
+/// written with another name.
+fn write(folder: &Path, r: &Remote, leaving: &mut HashSet<PathBuf>) -> io::Result<(Ticket, String)> {
     let mut t = ticket(r);
     // Another ticket may have the same number and title: this one moves up.
     let taken = |t: &Ticket| {
         let path = folder.join(notes::name_of(t.id, &t.title));
         let there = fs::read_to_string(&path).ok().and_then(|text| notes::parse(&text, &path));
-        there.is_some_and(|other| other.uid != t.uid)
+        !leaving.contains(&path) && there.is_some_and(|other| other.uid != t.uid)
     };
     while taken(&t) {
         t.id += 1;
     }
     let path = folder.join(notes::name_of(t.id, &t.title));
+    leaving.remove(&path);
     let whole = notes::parse(&r.content, &path).is_some_and(|p| p.uid == t.uid && p.id == t.id);
     if whole {
         phx_base::files::write(&path, &r.content)?;
@@ -96,15 +98,20 @@ pub async fn sync(
     let (mut pushed, mut pulled) = (0, 0);
     let mut there: BTreeMap<String, Remote> = db.tickets().await?.into_iter().map(|r| (r.uid.clone(), r)).collect();
     let here: BTreeMap<String, Ticket> = notes::list(folder, None).into_iter().map(|t| (t.uid.clone(), t)).collect();
+    let (mut received, mut leaving) = (vec![], HashSet::new());
     for r in there.values_mut() {
-        let up = match here.get(&r.uid) {
-            Some(t) => goes_up(&fs::read_to_string(&t.path)?, t, r, base.get(&r.uid), me),
-            None => Some(false),
-        };
-        if up != Some(false) {
-            continue;
+        if let Some(t) = here.get(&r.uid) {
+            if goes_up(&fs::read_to_string(&t.path)?, t, r, base.get(&r.uid), me) != Some(false) {
+                continue;
+            }
+            if t.path != folder.join(notes::name_of(ticket(r).id, &r.title)) {
+                leaving.insert(t.path.clone());
+            }
         }
-        let (t, content) = write(folder, r)?;
+        received.push(r);
+    }
+    for r in received {
+        let (t, content) = write(folder, r, &mut leaving)?;
         base.insert(r.uid.clone(), hash_of(&content));
         pulled += 1;
         if content != r.content {
