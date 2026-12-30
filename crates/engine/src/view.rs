@@ -130,7 +130,7 @@ impl Engine {
             }),
             economy: model::is_orchestrator(name) && self.economy(),
             models,
-            sync: self.sync.status,
+            update: self.update.clone(),
         }
     }
 

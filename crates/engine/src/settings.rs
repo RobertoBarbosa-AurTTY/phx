@@ -1,9 +1,7 @@
-//! The settings, shared by the terminal, the window and (through the sync) the other computers; and the tabs, which each
-//! front-end keeps for itself. Files are changed key by key: another phx may be open, and older versions keep more there.
+//! The settings, shared by the terminal and the window; and the tabs, which each front-end keeps for itself. Files are changed key by key: another phx may be open, and older versions keep more there.
 use phx_base::{files, paths};
 use phx_domain::model::ORCHESTRATOR;
 use phx_domain::session::PlanLimits;
-use phx_sync::Settings as Synced;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -45,7 +43,7 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Names as in `config.json`; the database calls `model` `defaultModel`.
+    /// Names as in `config.json`.
     fn values(&self) -> [(&'static str, Value); 8] {
         [
             ("theme", json!(self.theme)),
@@ -86,20 +84,6 @@ impl Settings {
     pub fn save(&self, before: &Self) -> io::Result<()> {
         let pairs = self.values().into_iter().zip(before.values());
         change(&Place::Terminal.file(), pairs.filter(|(new, old)| new != old).map(|(new, _)| new))
-    }
-
-    pub fn synced(&self) -> Synced {
-        let name = |k: &str| if k == "model" { "defaultModel" } else { k }.to_string();
-        self.values().into_iter().map(|(k, v)| (name(k), v)).collect()
-    }
-
-    /// Takes what another computer changed.
-    pub fn apply(&mut self, synced: &Synced) {
-        let mut all: Map<String, Value> = self.values().into_iter().map(|(k, v)| (k.into(), v)).collect();
-        for (key, value) in synced {
-            all.insert(if key == "defaultModel" { "model".into() } else { key.clone() }, value.clone());
-        }
-        *self = Self::read(&all);
     }
 }
 
@@ -189,13 +173,11 @@ mod tests {
     }
 
     #[test]
-    fn what_comes_from_the_sync() {
-        let mut s = Settings::read(&Map::new());
+    fn what_is_missing_or_silly_takes_its_default() {
+        let s = Settings::read(&Map::new());
         assert_eq!((s.redact, s.effort.as_str(), s.model.as_str()), (true, "low", ORCHESTRATOR));
-        s.agent = Some("x".into());
-        let new = json!({"defaultModel": "opus", "agent": null, "redact": false, "effort": "silly"});
-        s.apply(new.as_object().unwrap());
+        let new = json!({"model": "opus", "agent": null, "redact": false, "effort": "silly"});
+        let s = Settings::read(new.as_object().unwrap());
         assert_eq!((s.model.as_str(), s.agent.clone(), s.redact, s.effort.as_str()), ("opus", None, false, "low"));
-        assert_eq!(s.synced()["defaultModel"], "opus");
     }
 }

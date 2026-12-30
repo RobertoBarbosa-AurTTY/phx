@@ -407,7 +407,7 @@ mod tests {
         let (url, seen) = api(0).await;
         let p = proxy(&url, &["real"], Some(&file), None).await;
         assert_eq!(ask(&p, &json!({})).await.0, 200);
-        assert_eq!(Quota::at(file.clone()).own(), 1);
+        assert_eq!(Quota::at(file.clone()).used(), 1);
         std::fs::write(&file, json!({"day": free::utc_day(), "used": 400}).to_string()).unwrap();
         let (status, text) = ask(&p, &json!({})).await;
         assert!(status == 400 && text.contains("free daily limit reached"));

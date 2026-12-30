@@ -17,6 +17,12 @@ struct Release {
     assets: Vec<Asset>,
 }
 
+impl Release {
+    fn version(&self) -> &str {
+        self.tag_name.trim_start_matches('v')
+    }
+}
+
 #[derive(Deserialize)]
 struct Asset {
     name: String,
@@ -30,23 +36,38 @@ fn numbers(version: &str) -> Option<[u32; 3]> {
     parts.next().is_none().then_some(read)
 }
 
-/// The version installed; None when this is the latest. The one running goes on until phx starts again.
-pub async fn run() -> anyhow::Result<Option<String>> {
+/// Where to ask for the latest release, and with what.
+fn source() -> anyhow::Result<(reqwest::Client, String)> {
     let api = REPOSITORY.replace("https://github.com/", "https://api.github.com/repos/");
     let client = reqwest::Client::builder().https_only(true).user_agent("phx").build()?;
-    from(&client, &format!("{api}/releases/latest"), crate::VERSION, &paths::program()).await
+    Ok((client, format!("{api}/releases/latest")))
 }
 
-async fn from(client: &reqwest::Client, latest: &str, current: &str, program: &Path) -> anyhow::Result<Option<String>> {
-    let get = async |url: &str| client.get(url).timeout(Duration::from_secs(300)).send().await?.error_for_status();
+/// The version that is out, when it is newer than this one. It installs nothing.
+pub async fn available() -> anyhow::Result<Option<String>> {
+    let (client, latest) = source()?;
+    Ok(newer(&client, &latest, crate::VERSION).await?.map(|r| r.version().into()))
+}
+
+/// The version installed; None when this is the latest. The one running goes on until phx starts again.
+pub async fn run() -> anyhow::Result<Option<String>> {
+    let (client, latest) = source()?;
+    from(&client, &latest, crate::VERSION, &paths::program()).await
+}
+
+async fn newer(client: &reqwest::Client, latest: &str, current: &str) -> anyhow::Result<Option<Release>> {
     let release: Release = match client.get(latest).timeout(Duration::from_secs(20)).send().await {
         Ok(r) if r.status() == 404 => return Ok(None),
         r => r.and_then(|r| r.error_for_status()).context("could not ask for the latest version")?.json().await?,
     };
-    let version = release.tag_name.trim_start_matches('v');
-    if numbers(version).context("the latest release has a strange version")? <= numbers(current).unwrap_or_default() {
-        return Ok(None);
-    }
+    let out = numbers(release.version()).context("the latest release has a strange version")?;
+    Ok((out > numbers(current).unwrap_or_default()).then_some(release))
+}
+
+async fn from(client: &reqwest::Client, latest: &str, current: &str, program: &Path) -> anyhow::Result<Option<String>> {
+    let get = async |url: &str| client.get(url).timeout(Duration::from_secs(300)).send().await?.error_for_status();
+    let Some(release) = newer(client, latest, current).await? else { return Ok(None) };
+    let version = release.version();
     let folder = program.parent().context("phx is nowhere")?;
     // In the same folder, so that each program is replaced at once.
     let Ok(work) = tempfile::Builder::new().prefix(".phx-update-").tempdir_in(folder) else {
@@ -136,6 +157,11 @@ mod tests {
             from(&client, &format!("{url}{path}"), current, &bin.join("phx")).await.map_err(|e| e.to_string())
         };
         let now = || fs::read_to_string(bin.join("phx")).unwrap();
+        let look = async |current: &str| {
+            newer(&client, &format!("{url}/good"), current).await.unwrap().map(|r| r.version().to_string())
+        };
+        assert_eq!((look("0.10.0").await, look("0.9.0").await), (None, Some("0.10.0".into())));
+        assert_eq!(now(), "old", "looking installs nothing");
         assert_eq!(run("/good", "0.10.0").await, Ok(None));
         assert!(run("/bad", "0.9.0").await.unwrap_err().contains("damaged"));
         assert_eq!(now(), "old");

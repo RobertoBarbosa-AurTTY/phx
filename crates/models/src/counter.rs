@@ -27,14 +27,6 @@ impl Counter {
         used < limit
     }
 
-    /// Goes up to a count kept elsewhere (this computer was reinstalled), never down.
-    pub fn raise(&self, day: &str, used: u32) {
-        let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-        if used > self.used(day) {
-            self.write(day, used);
-        }
-    }
-
     fn write(&self, day: &str, used: u32) {
         // A count that was not saved must not stop the request it counts.
         let _ = files::write(&self.file, json!({ "day": day, "used": used }).to_string());
@@ -51,10 +43,6 @@ mod tests {
         let c = Counter { file: dir.path().join("a/n.json") };
         assert_eq!([c.take("1", 2), c.take("1", 2), c.take("1", 2)], [true, true, false]);
         assert_eq!((c.used("1"), c.used("2")), (2, 0));
-        c.raise("1", 1);
-        assert_eq!(c.used("1"), 2);
-        c.raise("1", 9);
-        assert_eq!(c.used("1"), 9);
         assert!(c.take("2", 1));
     }
 }

@@ -74,9 +74,8 @@ impl Engine {
             Status::Done => (Trigger::TicketDone, "done"),
             Status::Cancelled => (Trigger::TicketCancelled, "cancelled"),
         };
-        let machine = self.sync.machine();
         let all = flows::load(&tab.cwd);
-        let mine = all.iter().filter(|f| f.trigger == trigger && f.runnable() && f.runs_on(&machine));
+        let mine = all.iter().filter(|f| f.trigger == trigger && f.runnable());
         let cards: Vec<FlowBlock> =
             mine.map(|f| card(f, format!("ticket #{} {what}", ticket.0), Some(ticket.clone()))).collect();
         if !cards.is_empty() {
@@ -214,14 +213,6 @@ impl Engine {
 
     /// By hand: it starts right away.
     pub(crate) fn run_flow_now(&mut self, flow: &Flow) {
-        let machine = self.sync.machine();
-        if !flow.runs_on(&machine) {
-            let on = flow.machines.join(", ");
-            return self.error(format!(
-                "\"{}\" only runs on: {on} (this computer is \"{machine}\" · /sync name changes it)",
-                flow.name
-            ));
-        }
         if !flow.runnable() {
             let why = if flow.trigger == Trigger::Always {
                 ": it is an always-on rule, it goes in every agent's prompt"

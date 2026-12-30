@@ -45,19 +45,14 @@ fn line(t: &Ticket) -> String {
 
 pub async fn call(tool: &str, args: &Input) -> anyhow::Result<String> {
     let project = env::var("CTUI_PROJECT").unwrap_or_default();
-    let (said, changed) = call_in(&tickets::folder(), &project, tool, args)?;
-    if let Some(ticket) = changed {
-        phx_sync::push_ticket(&ticket.path).await;
-    }
-    Ok(said)
+    call_in(&tickets::folder(), &project, tool, args)
 }
 
-/// What to say, and the ticket that changed.
-fn call_in(folder: &Path, project: &str, tool: &str, args: &Input) -> anyhow::Result<(String, Option<Ticket>)> {
+fn call_in(folder: &Path, project: &str, tool: &str, args: &Input) -> anyhow::Result<String> {
     match tool {
         "ticket_open" => {
             let t = tickets::open(folder, required(args, "title")?, text(args, "scope"), project)?;
-            Ok((format!("ticket #{} opened: {}", t.id, t.title), Some(t)))
+            Ok(format!("ticket #{} opened: {}", t.id, t.title))
         }
         "ticket_status" => {
             let status = Status::parse(text(args, "status")).context("status must be open, done, cancelled")?;
@@ -66,7 +61,7 @@ fn call_in(folder: &Path, project: &str, tool: &str, args: &Input) -> anyhow::Re
             let change = Change { status: Some(status), result, ..Change::default() };
             let t = tickets::update(folder, id, change)?.with_context(|| format!("ticket #{id} does not exist"))?;
             let took = t.minutes.map(|m| format!(" in {}", tickets::duration(m))).unwrap_or_default();
-            Ok((format!("ticket #{} → {}{took}", t.id, t.status.name()), Some(t)))
+            Ok(format!("ticket #{} → {}{took}", t.id, t.status.name()))
         }
         "ticket_list" => {
             let want = Some(text(args, "status")).filter(|s| !s.is_empty()).unwrap_or("open");
@@ -78,7 +73,7 @@ fn call_in(folder: &Path, project: &str, tool: &str, args: &Input) -> anyhow::Re
             let list: Vec<String> =
                 tickets::list(folder, Some(project)).iter().filter(|t| wanted(t)).map(line).collect();
             let kind = if want == "all" { String::new() } else { format!("{want} ") };
-            Ok((if list.is_empty() { format!("no {kind}tickets in {project}") } else { list.join("\n") }, None))
+            Ok(if list.is_empty() { format!("no {kind}tickets in {project}") } else { list.join("\n") })
         }
         other => bail!("unknown tool: {other}"),
     }
@@ -92,8 +87,7 @@ mod tests {
     fn opens_lists_closes_and_says_what_is_wrong() {
         let dir = tempfile::tempdir().unwrap();
         let call = |tool: &str, args: Value| {
-            call_in(dir.path(), "demo", tool, args.as_object().unwrap())
-                .map_or_else(|e| format!("error: {e}"), |(said, _)| said)
+            call_in(dir.path(), "demo", tool, args.as_object().unwrap()).unwrap_or_else(|e| format!("error: {e}"))
         };
         assert_eq!(call("ticket_open", json!({"title": "Fix it", "scope": "all of it"})), "ticket #1 opened: Fix it");
         assert_eq!(call("ticket_list", json!({})), "#1 [open] Fix it — all of it");

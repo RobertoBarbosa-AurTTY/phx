@@ -21,7 +21,6 @@ pub struct Scene<'a> {
     /// The conversation so far, when its session was lost.
     pub carried: Option<String>,
     pub window: bool,
-    pub machine: &'a str,
 }
 
 impl Scene<'_> {
@@ -63,7 +62,7 @@ impl Scene<'_> {
             on(library::mcp_server().is_some(), library::PROMPT),
             on(self.window, VIDEO),
             architecture::prompt(&tab.cwd),
-            Some(flows::prompt(&flows::load(&tab.cwd), self.machine)),
+            Some(flows::prompt(&flows::load(&tab.cwd))),
             self.carried.clone(),
         ])
     }

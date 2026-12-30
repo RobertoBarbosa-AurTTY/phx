@@ -533,7 +533,11 @@ impl App {
         self.engine.notice("looking for a new version…", false);
         self.after(phx_engine::update::run(), move |app, done| match done {
             Ok(None) => engine.notice(format!("phx {} is the latest", phx_engine::VERSION), false),
-            Ok(Some(new)) if app.state.app.tabs.iter().any(|t| t.busy) => {
+            // Starting again would lose what is being written.
+            Ok(Some(new))
+                if app.state.app.tabs.iter().any(|t| t.busy)
+                    || app.composes.values().any(|c| !c.editor.value.is_empty()) =>
+            {
                 engine.notice(format!("phx {new} is installed: it starts the next time you open phx"), false);
             }
             Ok(Some(_)) => (app.quit, app.restart) = (true, true),

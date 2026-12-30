@@ -17,7 +17,7 @@ sleep 0.5
 
 start() {
   env -i PATH="$home/bin:/usr/bin:/bin" HOME="$home" DISPLAY="$DISPLAY" XDG_RUNTIME_DIR="$home/run" LANG=C.UTF-8 \
-    PHX_NO_NOTIFY=1 FAKE_LOG="$home/fake.log" GDK_BACKEND=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 \
+    PHX_NO_NOTIFY=1 PHX_NO_UPDATE_CHECK=1 FAKE_LOG="$home/fake.log" GDK_BACKEND=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 \
     LIBGL_ALWAYS_SOFTWARE=1 GIO_USE_VFS=local DBUS_SESSION_BUS_ADDRESS=disabled: "$app" "$home/projects/demo" >"$home/log" 2>&1 &
   phx=$!
   window="$(timeout 20 xdotool search --sync --onlyvisible --name '^Phoenix$' | tail -n 1)"

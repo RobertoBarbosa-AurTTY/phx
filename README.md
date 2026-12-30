@@ -29,7 +29,10 @@ cd packaging && makepkg -si     # installs phx and phx-desktop, the .desktop lau
 ```
 
 Or drop the two binaries from `scripts/release` into `~/.local/bin`. A phx installed by a package is the
-package's to update; a phx in `~/.local/bin` updates itself with `/update`.
+package's to update; a phx in `~/.local/bin` updates itself.
+
+Once an hour phx asks GitHub whether a newer release is out. When there is one, the status bar offers it: one click (or
+`/update`) downloads it, checks it and starts phx again. `PHX_NO_UPDATE_CHECK=1` turns the look off.
 
 ## Optional parts
 
@@ -58,7 +61,7 @@ Both are in the window's **Security** tab (Audit / Attack) and the terminal's `s
 
 ## Layout
 
-See `AGENTS.md` for the crate map and the rules. In short: `crates/{base,domain,usage,models,sync,security,
+See `AGENTS.md` for the crate map and the rules. In short: `crates/{base,domain,usage,models,security,
 pages,engine}` hold the engine; `apps/{cli,desktop}` only draw and forward; `ui/` is the window's page.
 
 ## License

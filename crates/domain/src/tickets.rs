@@ -1,5 +1,5 @@
 //! Demand tickets: one Markdown note per demand, with what was asked and how it was solved. The window, the terminal and
-//! the tickets MCP share them, and they are the local copy of the table in the sync database.
+//! the tickets MCP share them.
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone};
 use phx_base::{env, files, format, frontmatter, paths};
 use regex::Regex;
@@ -35,7 +35,7 @@ impl Status {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ticket {
     pub id: u32,
-    /// Its identity in the sync database: the note's name changes with the title.
+    /// Its identity: the note's name changes with the title.
     pub uid: String,
     pub title: String,
     pub status: Status,
@@ -150,7 +150,7 @@ pub fn parse(text: &str, path: &Path) -> Option<Ticket> {
     let done = status == Status::Done;
     Some(Ticket {
         id,
-        // Notes from before the database have no uid: the file name stands in for it.
+        // The oldest notes have no uid: the file name stands in for it.
         uid: take("uid").unwrap_or_else(|| legacy_uid(path)),
         title: line(0).unwrap_or_else(|| format!("Ticket {id}")),
         status,
@@ -250,13 +250,6 @@ pub fn update(folder: &Path, id: u32, change: Change) -> io::Result<Option<Ticke
     moved(folder, &old.path, t).map(Some)
 }
 
-/// The next free number, for when two computers picked the same one.
-pub fn renumber(folder: &Path, mut t: Ticket) -> io::Result<Ticket> {
-    let old = t.path.clone();
-    t.id = next_number(folder);
-    moved(folder, &old, t)
-}
-
 fn moved(folder: &Path, old: &Path, t: Ticket) -> io::Result<Ticket> {
     let t = save(folder, t)?;
     if t.path != old {
@@ -265,7 +258,7 @@ fn moved(folder: &Path, old: &Path, t: Ticket) -> io::Result<Ticket> {
     Ok(t)
 }
 
-pub const TICKETS_PROMPT: &str = "Demand tickets: the user keeps a record of demands as tickets (tools mcp__tickets__*), stored by phx as Markdown notes and saved in the sync database. \
+pub const TICKETS_PROMPT: &str = "Demand tickets: the user keeps a record of demands as tickets (tools mcp__tickets__*), stored by phx as Markdown notes. \
 When the user asks for a concrete piece of work (a fix, a feature, a change, an investigation with a deliverable), \
 first call ticket_list to see whether an open ticket already covers it; if none does, call ticket_open once, \
 with a short title and the scope in one or two sentences. Plain questions, explanations and chit-chat get no ticket. \
@@ -307,15 +300,13 @@ mod tests {
     }
 
     #[test]
-    fn a_new_title_and_a_new_number_move_the_note() {
+    fn a_new_title_moves_the_note() {
         let dir = tempfile::tempdir().unwrap();
         let first = open(dir.path(), "one", "", "p").unwrap();
         let renamed =
             update(dir.path(), 1, Change { title: Some("two".into()), ..Change::default() }).unwrap().unwrap();
         assert_eq!((renamed.title.as_str(), &renamed.uid), ("two", &first.uid));
-        let moved = renumber(dir.path(), renamed).unwrap();
-        assert_eq!(moved.id, 2);
-        assert_eq!(list(dir.path(), None), [moved]);
+        assert_eq!(list(dir.path(), None), [renamed]);
     }
 
     #[test]

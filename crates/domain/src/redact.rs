@@ -134,7 +134,7 @@ fn replace(re: &Regex, text: &str, mut with: impl FnMut(&Captures) -> Option<Str
     Ok(Redaction { text: out, count })
 }
 
-/// The user's own terms (company, clients, systems, domains). On this computer only: neither synced nor in the repository.
+/// The user's own terms (company, clients, systems, domains). On this computer only, never in the repository.
 pub fn terms_file() -> PathBuf {
     paths::config().join("mask.txt")
 }

@@ -187,10 +187,6 @@ impl Engine {
                 let project = paths::base_name(&self.tab().cwd);
                 match tickets::open(&tickets::folder(), &trimmed, "", &project) {
                     Ok(ticket) => {
-                        tokio::spawn({
-                            let path = ticket.path.clone();
-                            async move { phx_sync::push_ticket(&path).await }
-                        });
                         self.reload_tickets();
                         self.edit(ticket.path, Back::Tickets);
                     }
@@ -313,10 +309,7 @@ impl Engine {
         let in_use = self.agent().is_some_and(|a| a.path == path);
         self.go_back(back);
         let applies = back == Back::Chat || back == Back::Flows || in_use;
-        if back == Back::Tickets {
-            let path = path.clone();
-            tokio::spawn(async move { phx_sync::push_ticket(&path).await });
-        } else if applies {
+        if applies {
             self.restart_idle_sessions();
         }
         let when = if applies { " · applies from the next message" } else { "" };
@@ -358,8 +351,6 @@ impl Engine {
             Ok(None) => return self.error(format!("ticket #{id} is gone")),
             Err(e) => return self.error(format!("could not update ticket #{id}: {e}")),
         };
-        let path = ticket.path.clone();
-        tokio::spawn(async move { phx_sync::push_ticket(&path).await });
         self.reload_tickets();
         self.info(format!("#{id} {} → {}", ticket.title, status.name()));
         // With the next message, so that Claude does not open or do it again.

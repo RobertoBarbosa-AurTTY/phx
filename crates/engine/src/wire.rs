@@ -54,15 +54,6 @@ pub struct ModelInfo {
     pub unavailable: Option<&'static str>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SyncStatus {
-    Off,
-    Idle,
-    Running,
-    Error,
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct AppInfo {
     pub version: &'static str,
@@ -84,7 +75,9 @@ pub struct AppInfo {
     /// DeepClaude hands work to DeepSeek now.
     pub economy: bool,
     pub models: Vec<ModelInfo>,
-    pub sync: SyncStatus,
+    /// A newer version is out: the bar offers it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

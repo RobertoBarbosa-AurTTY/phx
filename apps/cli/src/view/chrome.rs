@@ -10,7 +10,7 @@ use phx_base::format::{self, compact, usd};
 use phx_domain::model;
 use phx_domain::session::PlanLimits;
 use phx_domain::state::Mode;
-use phx_engine::wire::{AppInfo, DeepseekInfo, SyncStatus, TabInfo};
+use phx_engine::wire::{AppInfo, DeepseekInfo, TabInfo};
 use ratatui::style::Color;
 
 pub fn header(app: &AppInfo, cols: usize, t: &Theme, spinner: &str) -> Vec<Row> {
@@ -65,11 +65,11 @@ struct Level {
     session: bool,
     hint: &'static str,
     cells: usize,
-    /// An idle sync icon says nothing: it goes before the hint does.
-    idle_sync: bool,
+    /// Without a new version the icon says nothing: it goes before the hint does.
+    idle_update: bool,
 }
 
-/// Mode and agent · model and effort · context · tokens · plan … branch · sync · ^k. A narrow terminal loses whole groups
+/// Mode and agent · model and effort · context · tokens · plan … branch · update · ^k. A narrow terminal loses whole groups
 /// instead of having one cut in half.
 pub fn status(app: &AppInfo, tab: &TabInfo, cols: usize, t: &Theme, spinner: &str, now: i64) -> Row {
     let bg = t.status_bg;
@@ -158,12 +158,10 @@ pub fn status(app: &AppInfo, tab: &TabInfo, cols: usize, t: &Theme, spinner: &st
         }
         _ => plan(app.limits.as_ref(), t, l, now),
     };
-    let sync = |l: &Level| match app.sync {
-        SyncStatus::Off => vec![],
-        SyncStatus::Idle if !l.idle_sync && !tab.busy => vec![],
-        SyncStatus::Error => vec![ink(format!("{} offline", I.sync), t.red).action("sync")],
-        SyncStatus::Idle if !tab.busy => vec![ink(I.sync, t.dim).action("sync")],
-        _ => vec![ink(I.sync, t.accent).action("sync")],
+    let update = |l: &Level| match &app.update {
+        Some(new) => vec![ink(format!("{} update {}", I.update, one_line(new)), t.accent).bold().action("run:update")],
+        None if l.idle_update => vec![ink(I.update, t.dim).action("run:update")],
+        None => vec![],
     };
     let branch = tab.branch.iter().map(|b| ink(format!("{} {}", I.branch, one_line(b)), t.purple)).collect::<Vec<_>>();
     let join = |groups: Vec<Vec<Seg>>| {
@@ -184,7 +182,7 @@ pub fn status(app: &AppInfo, tab: &TabInfo, cols: usize, t: &Theme, spinner: &st
         session: true,
         hint: " commands",
         cells: 10,
-        idle_sync: true,
+        idle_update: true,
     };
     let short = Level { hint: "", ..full };
     let levels = [
@@ -194,7 +192,7 @@ pub fn status(app: &AppInfo, tab: &TabInfo, cols: usize, t: &Theme, spinner: &st
         Level { resets: false, tokens: false, cells: 8, ..short },
         Level { resets: false, tokens: false, branch: false, cells: 6, ..short },
         Level { resets: false, tokens: false, branch: false, session: false, cells: 6, ..short },
-        Level { resets: false, tokens: false, branch: false, session: false, cells: 6, idle_sync: false, ..short },
+        Level { resets: false, tokens: false, branch: false, session: false, cells: 6, idle_update: false, ..short },
     ];
     let mut segs = vec![];
     for (i, l) in levels.iter().enumerate() {
@@ -208,7 +206,7 @@ pub fn status(app: &AppInfo, tab: &TabInfo, cols: usize, t: &Theme, spinner: &st
         let left = [vec![seg(" ")], join(groups), vec![seg(" ")]].concat();
         let hint = vec![ink("^k", t.text).bold().action("palette"), ink(l.hint, t.dim).action("palette")];
         let right =
-            [join(vec![if l.branch { branch.clone() } else { vec![] }, sync(l), hint]), vec![seg(" ")]].concat();
+            [join(vec![if l.branch { branch.clone() } else { vec![] }, update(l), hint]), vec![seg(" ")]].concat();
         let fits = width_of(&left) + width_of(&right) < cols;
         if fits || i == levels.len() - 1 {
             segs = if fits { spread(left, right, cols, bg) } else { fit(left, cols, bg) };
@@ -497,5 +495,63 @@ mod tests {
             (resets_in(90 * 60, 0), resets_in(300, 0), resets_in(0, 5000)),
             ("2h".into(), "5m".into(), "0m".into())
         );
+    }
+
+    #[test]
+    fn the_bar_offers_a_newer_version_even_when_narrow() {
+        let app = |update: Option<&str>| AppInfo {
+            version: "0.1.0",
+            tabs: vec![],
+            active: 0,
+            theme: "onyx".into(),
+            effort: "low".into(),
+            agent: phx_engine::wire::AgentName { id: String::new(), name: "default".into() },
+            details: false,
+            redact: true,
+            tickets: true,
+            limits: None,
+            deepseek: None,
+            free: None,
+            economy: false,
+            models: vec![],
+            update: update.map(Into::into),
+        };
+        let tab = TabInfo {
+            id: "t".into(),
+            cwd: "/x".into(),
+            name: "x".into(),
+            branch: None,
+            session_id: None,
+            busy: false,
+            thinking: false,
+            mode: Mode::Agent,
+            model: "opus".into(),
+            model_label: "opus".into(),
+            permission: None,
+            queue: vec![],
+            held: false,
+            tasks: vec![],
+            context_used: 0,
+            context_window: 200_000,
+            tokens_in: 0,
+            tokens_out: 0,
+            cache_read: 0,
+            since: None,
+            files: vec![],
+            mcp: vec![],
+            cost_usd: None,
+        };
+        let bar = |update, cols| status(&app(update), &tab, cols, &THEMES[0], "", 0);
+        for cols in [160, 90] {
+            let new = bar(Some("0.2.0"), cols);
+            let offer = new.segs.iter().find(|s| s.text.contains("update 0.2.0"));
+            assert_eq!(
+                offer.and_then(|s| s.action.as_deref()),
+                Some("run:update"),
+                "{:?}",
+                plain(std::slice::from_ref(&new))
+            );
+        }
+        assert!(!plain(&[bar(None, 160)])[0].contains("update"));
     }
 }

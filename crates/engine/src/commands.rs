@@ -17,10 +17,9 @@ use uuid::Uuid;
 /// phx's own: they never reach the model.
 pub(crate) const OWN: &[(&str, &str)] = &[
     ("new", "starts a new conversation"),
-    ("spending", "usage and cost per day, model and computer (e.g. /spending 30)"),
+    ("spending", "usage and cost per day and model (e.g. /spending 30)"),
     ("trace", "latest calls: request, model, tokens, cost, time and result (e.g. /trace 50)"),
     ("learning", "is phx getting better? fixed tasks, models and books · /learning mark <what changed>"),
-    ("sync", "syncs now with your other computers · /sync name work names this PC"),
     ("work", "marks this project as work: its code does not go to DeepSeek (delegate_code off) · /work on|off"),
     (
         "filter",
@@ -299,7 +298,6 @@ impl Engine {
                 Err(e) => self.error(format!("could not open the terms: {e}")),
             },
             "filter" => self.set_redact(switch(self.settings.redact)),
-            "sync" => self.sync_command(arg),
             "spending" => self.spending(arg),
             "trace" => self.trace(arg),
             "learning" if arg.split_whitespace().next() == Some("mark") => self.mark_learning(arg),
@@ -382,38 +380,8 @@ impl Engine {
             Ok(days @ 1..=90) => days,
             _ => return self.error("use: /spending (7 days) or /spending <1–90>"),
         };
-        let text = move |rows: &[phx_usage::Row], source: &str| {
-            phx_usage::report(&phx_usage::summarize(rows, days, Local::now()), source)
-        };
-        let here = || phx_usage::read(&phx_usage::file());
-        if !phx_sync::configured() {
-            return self.report("spending", text(&here(), "this computer only (sync off)"));
-        }
-        let window = self.place == Place::Window;
-        let opened = window.then(|| self.show(Open::Report { title: "spending".into(), text: None }));
-        if !window {
-            self.info("⟳ fetching the history of every computer…");
-        }
-        let (syncer, tab) = (self.sync.syncer(), self.tab().id.clone());
-        let since = phx_usage::start_of_day(Local::now(), u64::from(days - 1)).to_utc();
-        self.after(async move { phx_sync::usage_of_all(&syncer, since).await }, move |e, rows| {
-            let text = match rows {
-                Ok(rows) => text(&rows, "every computer"),
-                Err(why) => text(&here(), &format!("this computer only (database unavailable: {why:#})")),
-            };
-            match opened {
-                Some(opened) => {
-                    if let Some(Open::Report { text: shown, .. }) = e.still(opened) {
-                        *shown = Some(text);
-                    }
-                }
-                None => {
-                    if let Some(i) = e.at(&tab) {
-                        e.tabs[i].report(text);
-                    }
-                }
-            }
-        });
+        let rows = phx_usage::read(&phx_usage::file());
+        self.report("spending", phx_usage::report(&phx_usage::summarize(&rows, days, Local::now())));
     }
 
     /// What the plan of the tab's model has left.
@@ -511,7 +479,6 @@ impl Engine {
             ("models", _) => drop(self.show(Open::Models)),
             ("tickets", _) => self.open_tickets(rest == "all"),
             ("usage", _) => self.usage(),
-            ("sync", _) => self.start_sync(true),
             ("logs", _) => match rest {
                 "clear" => self.logs.iter_mut().for_each(crate::logs::Logs::clear),
                 "close" => self.logs = None,

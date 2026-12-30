@@ -17,7 +17,6 @@ mod prompts;
 pub mod refs;
 mod sessions;
 mod stream;
-mod syncing;
 pub mod update;
 mod view;
 mod workspace;
@@ -30,7 +29,6 @@ use phx_domain::state::{Said, Tab, Tone};
 use phx_domain::tickets::Ticket;
 use phx_domain::{agents, conversations, flows as flow_files, history, model, tickets};
 use phx_models::{choices, deepseek, free, grok};
-use phx_sync::Syncer;
 use serde::Serialize;
 use settings::{Left, Place, Settings};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -81,7 +79,8 @@ pub struct Engine {
     overlay: Option<Open>,
     /// Tells one opening from another: an answer that comes late must not fill what was opened after.
     opened: u64,
-    sync: syncing::State,
+    /// The version that is out, when it is newer than this one.
+    update: Option<String>,
     clients: HashMap<String, Client>,
     pictures: Pictures,
     models: (Option<Instant>, Vec<wire::ModelInfo>),
@@ -387,7 +386,7 @@ impl Engine {
             logs: None,
             overlay: None,
             opened: 0,
-            sync: syncing::State::new(Syncer::default()),
+            update: None,
             clients: HashMap::new(),
             pictures: Pictures::default(),
             models: (None, vec![]),
@@ -401,7 +400,6 @@ impl Engine {
         for i in 0..self.tabs.len() {
             self.refresh_tab(i);
         }
-        self.start_sync(false);
         self.settle();
         let mut check = tokio::time::interval(CHECK_EVERY);
         let mut rounds: u32 = 0;
@@ -428,10 +426,13 @@ impl Engine {
                     self.publish();
                 }
                 _ = check.tick() => {
-                    self.check_sync();
                     // Every five minutes: the plan, so that the bar is right without a click.
                     if rounds.is_multiple_of(15) {
                         self.refresh_plan();
+                    }
+                    // Every hour.
+                    if rounds.is_multiple_of(180) {
+                        self.look_for_update();
                     }
                     rounds = rounds.wrapping_add(1);
                 }
@@ -578,6 +579,18 @@ impl Engine {
         });
     }
 
+    fn look_for_update(&self) {
+        if phx_base::env::var("PHX_NO_UPDATE_CHECK").is_some() {
+            return;
+        }
+        self.after(update::available(), |e, found| {
+            // Without network the bar keeps what it had.
+            if let Ok(found) = found {
+                e.update = found;
+            }
+        });
+    }
+
     fn take_report(&mut self, report: &str) {
         if let Some(read) = plan::read_report(report, chrono::Local::now()) {
             self.limits = Some(plan::after_report(self.limits.as_ref(), &read));
@@ -589,7 +602,6 @@ impl Engine {
             let done = self.settings.save(&self.saved);
             self.told("the settings", done);
             self.saved = self.settings.clone();
-            self.settings_changed();
         }
         let of = |value: fn(&Tab) -> Option<String>| {
             let pair = move |t: &Tab| Some((t.cwd.to_string_lossy().into_owned(), value(t)?));

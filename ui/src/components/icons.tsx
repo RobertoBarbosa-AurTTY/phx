@@ -52,7 +52,7 @@ const ICONS = {
   tool: Wrench,
   cache: Zap,
   gauge: Gauge,
-  sync: RefreshCw,
+  update: RefreshCw,
   box: Box,
   cloud: Cloud,
   cog: Cog,

@@ -40,7 +40,7 @@ icons! {
     tools: "\u{F1064}", "⚙";
     agent: "\u{F06A9}", "◎";
     ticket: "\u{F0915}", "▭";
-    sync: "\u{F04E6}", "⟳";
+    update: "\u{F04E6}", "⟳";
     reset: "\u{F06B0}", "↺";
     flash: "\u{F0241}", "⚡";
     deepseek: "◈", "◈";

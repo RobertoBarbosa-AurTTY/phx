@@ -10,14 +10,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// One answer: a line of the history here, and a row of the sync database.
+/// One answer: a line of the history.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Row {
-    /// Random: sending it twice is harmless.
     pub id: String,
     pub at: String,
-    pub machine: String,
     pub project: String,
     pub model: String,
     /// `claude`, `deepseek`, `free` or `grok`.
@@ -79,7 +77,6 @@ pub struct Report {
     pub errors: u64,
     pub by_day: Vec<Part>,
     pub by_model: Vec<Part>,
-    pub by_machine: Vec<Part>,
     /// The busiest minute of the free model.
     pub free_peak: u64,
 }
@@ -115,23 +112,21 @@ pub fn summarize(rows: &[Row], days: u32, now: DateTime<Local>) -> Report {
         r.errors += u64::from(!row.ok);
         add(&mut r.by_day, &format::day_month(&at), row);
         add(&mut r.by_model, &row.model, row);
-        add(&mut r.by_machine, &row.machine, row);
         if row.provider == "free" {
             *minutes.entry(row.at.get(..16).unwrap_or(&row.at)).or_default() += 1;
         }
     }
     r.free_peak = minutes.into_values().max().unwrap_or(0);
     r.by_model.sort_by_key(|p| std::cmp::Reverse(p.answers));
-    r.by_machine.sort_by_key(|p| std::cmp::Reverse(p.answers));
     r
 }
 
-/// The message of `/spending`. `source`: which computers it is of.
-pub fn report(r: &Report, source: &str) -> String {
+/// The message of `/spending`.
+pub fn report(r: &Report) -> String {
     use format::{compact, money};
     let head = format!("**Spending · last {} days**", r.days);
     if r.all.answers == 0 {
-        return format!("{head}\n\nNo answers recorded yet: history counts from this version on. Source: {source}.");
+        return format!("{head}\n\nNo answers recorded yet: history counts from this version on.");
     }
     let errors = if r.errors > 0 { format!(" · {} with errors", r.errors) } else { String::new() };
     let mut out = format!("{head} · {} answers · {} paid{errors}\n\n```chart\n", r.all.answers, money(r.all.cost));
@@ -151,10 +146,6 @@ pub fn report(r: &Report, source: &str) -> String {
         let seconds = m.ms as f64 / m.answers as f64 / 1000.0;
         out += &format!("| {} | {} | {} | {seconds:.1} s | {cost} |\n", m.name, m.answers, compact(m.tokens));
     }
-    out += "\n| computer | answers | cost |\n|---|---:|---:|\n";
-    for k in &r.by_machine {
-        out += &format!("| {} | {} | {} |\n", k.name, k.answers, money(k.cost));
-    }
     if r.free_peak > 0 {
         let pct = (r.free_peak as f64 / 30.0 * 100.0).round();
         let mark = if pct >= 80.0 { "WARNING" } else { "NOTE" };
@@ -164,7 +155,7 @@ pub fn report(r: &Report, source: &str) -> String {
             r.free_peak
         );
     }
-    out + &format!("\nClaude is billed by the plan and shows as \"plan\". Source: {source}.")
+    out + "\nClaude is billed by the plan and shows as \"plan\"."
 }
 
 #[cfg(test)]
@@ -178,7 +169,6 @@ pub(crate) mod tests {
     pub(crate) fn row(provider: &str, model: &str, hours_ago: i64, cost: Option<f64>) -> Row {
         Row {
             at: (noon() - chrono::Duration::hours(hours_ago)).to_rfc3339(),
-            machine: "home".into(),
             project: "shop".into(),
             model: model.into(),
             provider: provider.into(),
@@ -193,9 +183,9 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn adds_up_by_day_model_and_computer() {
+    fn adds_up_by_day_and_model() {
         let mut other = row("deepseek", "flash", 25, Some(0.5));
-        (other.machine, other.ok) = ("work".into(), false);
+        other.ok = false;
         let rows = [
             row("claude", "sonnet", 0, None),
             row("claude", "sonnet", 1, None),
@@ -206,7 +196,7 @@ pub(crate) mod tests {
         assert_eq!((r.all.answers, r.all.cost, r.errors, r.by_day.len()), (3, 0.5, 1, 7));
         assert_eq!((r.by_day[6].answers, r.by_day[5].answers), (2, 1));
         assert_eq!((r.by_model[0].name.as_str(), r.by_model[0].tokens), ("sonnet", 2220));
-        let text = report(&r, "every computer");
+        let text = report(&r);
         assert!(text.contains("| sonnet | 2 | 2.2k | 2.0 s | plan |"), "{text}");
         assert!(text.contains("| flash | 1 | 1.1k | 2.0 s | $0.50 |") && text.contains("19/12: 0.5"));
     }
@@ -215,8 +205,8 @@ pub(crate) mod tests {
     fn the_busiest_minute_of_the_free_model_and_nothing_at_all() {
         let r = summarize(&vec![row("free", "free", 0, Some(0.0)); 24], 1, noon());
         assert_eq!(r.free_peak, 24);
-        assert!(report(&r, "x").contains("> [!WARNING]\n> Free (SandBase): peak of 24 requests in one minute, 80%"));
-        assert!(report(&summarize(&[], 7, noon()), "x").contains("No answers recorded yet"));
+        assert!(report(&r).contains("> [!WARNING]\n> Free (SandBase): peak of 24 requests in one minute, 80%"));
+        assert!(report(&summarize(&[], 7, noon())).contains("No answers recorded yet"));
     }
 
     #[test]

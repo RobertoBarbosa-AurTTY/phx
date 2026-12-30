@@ -77,16 +77,8 @@ impl Engine {
         let resume = if lost.is_some() { None } else { tab.session_id.clone() };
         // Neither can go on with a conversation of the other.
         let resume = resume.filter(|id| (model::agent_of(Some(id), None) == Some(Agent::Grok)) == is_grok);
-        let machine = self.sync.machine();
-        let mut scene = Scene {
-            tab,
-            settings,
-            agent,
-            orchestrated,
-            carried: None,
-            window: self.place == Place::Window,
-            machine: &machine,
-        };
+        let mut scene =
+            Scene { tab, settings, agent, orchestrated, carried: None, window: self.place == Place::Window };
         if scene.memory() || tab.mode == Mode::Chat && !work::is_work(&tab.cwd) {
             scene.carried = lost.map(|c| conversations::carried_over(&c.messages));
         }
@@ -615,7 +607,6 @@ impl Engine {
             if by_model.is_empty() { alone } else { by_model.values().map(of).sum() }
         };
         let row = phx_usage::Row {
-            machine: self.sync.machine(),
             project: tab.name.clone(),
             model: if provider == "claude" { claude_name(&name).into() } else { name },
             provider: provider.into(),

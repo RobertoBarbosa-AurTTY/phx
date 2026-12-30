@@ -33,6 +33,7 @@ fn sandboxed<F: Future<Output = ()>>(name: &str, test: impl FnOnce(PathBuf) -> F
         .env(HOME, &home)
         .env("FAKE_LOG", home.join("fake.log"))
         .env("PHX_NO_NOTIFY", "1")
+        .env("PHX_NO_UPDATE_CHECK", "1")
         .output()
         .unwrap();
     assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));

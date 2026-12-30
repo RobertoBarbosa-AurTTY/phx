@@ -218,9 +218,7 @@ function PlanButton({ app, tab, ask }: { app: AppInfo; tab: TabInfo; ask: DoAsk 
   );
 }
 
-const SYNC = { idle: { color: "text-dim", label: "Synced: click to sync now" }, running: { color: "text-accent", label: "Syncing…" }, error: { color: "text-red", label: "Sync failed: click to try again" } };
-
-export function StatusBar({ app, tab, ask, onHistory, onUsage }: { app?: AppInfo; tab?: TabInfo; ask: DoAsk; onHistory: () => void; onUsage: () => void }) {
+export function StatusBar({ app, tab, ask, updating, onUpdate, onHistory, onUsage }: { app?: AppInfo; tab?: TabInfo; ask: DoAsk; updating: boolean; onUpdate: () => void; onHistory: () => void; onUsage: () => void }) {
   return (
     <footer className="flex h-9 shrink-0 items-center gap-3 overflow-x-auto min-[1800px]:gap-4 bg-raised px-3 text-xs whitespace-nowrap">
       {app && tab && (
@@ -278,10 +276,16 @@ export function StatusBar({ app, tab, ask, onHistory, onUsage }: { app?: AppInfo
             <span className="max-w-24 truncate min-[1800px]:max-w-40">{tab.branch}</span>
           </span>
         )}
-        {app && app.sync !== "off" && (
-          <button onClick={() => ask({ do: "action", id: "sync" })} aria-label={SYNC[app.sync].label} title={SYNC[app.sync].label} className={`hidden items-center gap-1 hover:text-text sm:flex ${SYNC[app.sync].color}`}>
-            <Icon name="sync" className={`size-3.5 ${app.sync === "running" ? "animate-spin motion-reduce:animate-none" : ""}`} />
-            {app.sync === "error" && "offline"}
+        {app && (
+          <button
+            onClick={onUpdate}
+            disabled={updating}
+            aria-label={updating ? "Updating phx" : app.update ? `Update phx to ${app.update}` : "Check for updates"}
+            title={app.update ? `phx ${app.update} is out (this is ${app.version}): click to install it and start again` : `phx ${app.version}: click to check for updates`}
+            className={app.update ? "flex h-6 items-center gap-1.5 rounded-md bg-accent px-2 font-bold text-bg" : "hidden items-center hover:text-text sm:flex"}
+          >
+            <Icon name="update" className={`size-3.5 ${updating ? "animate-spin motion-reduce:animate-none" : ""}`} />
+            {app.update && (updating ? "Updating…" : `Update ${app.update}`)}
           </button>
         )}
         {(

@@ -18,7 +18,7 @@ start() {
 }
 open() {
   mux new-session -d -x "${1:-120}" -y "${2:-40}" "env -i PATH='$home/bin:/usr/bin:/bin' HOME='$home' TERM=tmux-256color \
-    COLORTERM=truecolor LANG=C.UTF-8 PHX_NO_NOTIFY=1 FAKE_LOG='$home/fake.log' PHX_PLAIN_ICONS=${plain:-} \
+    COLORTERM=truecolor LANG=C.UTF-8 PHX_NO_NOTIFY=1 PHX_NO_UPDATE_CHECK=1 FAKE_LOG='$home/fake.log' PHX_PLAIN_ICONS=${plain:-} \
     '$app' '$home/projects/demo' 2>'$home/errors'; echo ended \$?; sleep 60"
 }
 keys() { mux send-keys "$@"; sleep 0.15; }

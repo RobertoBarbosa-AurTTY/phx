@@ -86,7 +86,8 @@ export interface AppInfo {
   /** DeepClaude is sending work to DeepSeek now. */
   economy: boolean;
   models: { id: string; label: string; group: string; detail: string; unavailable?: string }[];
-  sync: "off" | "idle" | "running" | "error";
+  /** A newer version is out: the bar offers it. */
+  update?: string;
 }
 export interface TabInfo {
   id: string;

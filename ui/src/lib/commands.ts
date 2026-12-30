@@ -3,7 +3,7 @@ import { LIBRARY } from "./library";
 /** Commands that have a page here; the others go to phx. */
 export const COMMAND_PAGES: Record<string, string> = { learning: "/memory", library: LIBRARY };
 /** Commands that do something without anything after them: Enter in the "/" menu runs them at once. */
-export const RUN_AT_ONCE = new Set("new update clear learning library tickets agents flows model usage sync details test trace spending good bad balance notes help filter chat agent close economy effort logs restart work compact context cost deepseek sandbase tab".split(" ").concat("deepclaude pro", "deepclaude flash"));
+export const RUN_AT_ONCE = new Set("new update clear learning library tickets agents flows model usage details test trace spending good bad balance notes help filter chat agent close economy effort logs restart work compact context cost deepseek sandbase tab".split(" ").concat("deepclaude pro", "deepclaude flash"));
 
 export const EFFORTS = ["low", "medium", "high"];
 

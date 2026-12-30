@@ -57,6 +57,7 @@ export function Shell() {
   // undefined = what the window has room for: open on a desktop, closed on a phone.
   const [sidebar, setSidebar] = useState<boolean>();
   const [notice, setNotice] = useState("");
+  const [updating, setUpdating] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
   /** The message box stays out of the voice mode until the keyboard button asks for it. */
   const [typing, setTyping] = useState(false);
@@ -230,6 +231,18 @@ export function Shell() {
     setDrafts((all) => (all[tab.id]?.aside ? { ...all, [tab.id]: { ...all[tab.id]!, aside: false } } : all));
   }, [tab?.id, tab?.sessionId, tab?.busy]);
 
+  const installUpdate = async () => {
+    setUpdating(true);
+    setNotice("Looking for a new version…");
+    setNotice(await api.update().catch(api.messageOf));
+    setUpdating(false);
+  };
+  /** From the bar: phx starts again, and what is being written would be lost. */
+  const updateFromBar = () => {
+    if (Object.values(drafts).some((d) => d.text.trim() || d.images.length)) return setNotice("Send or clear the message you are writing before updating: phx starts again.");
+    void installUpdate();
+  };
+
   const send = async (other?: string) => {
     if (!tab) return;
     const text = (other ?? draft.text).trim();
@@ -246,8 +259,7 @@ export function Shell() {
     }
     if (name === "update") {
       setDraft(id, blank);
-      setNotice("Looking for a new version…");
-      return setNotice(await api.update().catch(String));
+      return installUpdate();
     }
     // The same as in phx: /library, /library ddia, /library ddia 42. "/learning mark …" is phx's.
     if (COMMAND_PAGES[name] && !arg.startsWith("mark")) {
@@ -507,7 +519,7 @@ export function Shell() {
         </main>
       </div>
 
-      <StatusBar app={app} tab={tab} ask={ask} onHistory={toggleHistory} onUsage={toggleUsage} />
+      <StatusBar app={app} tab={tab} ask={ask} updating={updating} onUpdate={updateFromBar} onHistory={toggleHistory} onUsage={toggleUsage} />
 
       <dialog ref={agentsPanel} aria-labelledby="agents-title" onClick={outside} onClose={closed((k) => k === "agents")} className={dialog}>
         {agentsOpen > 0 && (

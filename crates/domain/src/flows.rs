@@ -59,15 +59,9 @@ pub struct Flow {
     pub body: String,
     pub path: PathBuf,
     pub project: bool,
-    /// Computers (their names in sync) where it may run; none: all.
-    pub machines: Vec<String>,
 }
 
 impl Flow {
-    pub fn runs_on(&self, machine: &str) -> bool {
-        self.machines.is_empty() || self.machines.contains(&machine.to_lowercase())
-    }
-
     /// It can be started by hand.
     pub fn runnable(&self) -> bool {
         !self.steps.is_empty() && self.trigger != Trigger::Always
@@ -127,7 +121,6 @@ pub fn parse(text: &str, path: &Path, project: bool) -> Flow {
     let mut take = |key: &str| meta.remove(key).unwrap_or_default();
     let id = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let name = Some(take("name")).filter(|n| !n.is_empty()).unwrap_or_else(|| id.clone());
-    let machines = take("machines").to_lowercase();
     Flow {
         id,
         name,
@@ -137,7 +130,6 @@ pub fn parse(text: &str, path: &Path, project: bool) -> Flow {
         body: body.trim().into(),
         path: path.into(),
         project,
-        machines: machines.split([',', ' ', '\t']).filter(|m| !m.is_empty()).map(Into::into).collect(),
     }
 }
 
@@ -160,7 +152,7 @@ pub fn create(name: &str) -> io::Result<PathBuf> {
         files::write(
             &path,
             format!(
-                "---\nname: {name}\ndescription: what this flow does, in one line\n# always | ticket-opened | ticket-done | ticket-cancelled | manual\nwhen: manual\n# computers where it may run (names from /sync), comma-separated; empty = all\nmachines:\n---\n- $ command phx runs (stops at the first error)\n- Text instruction Claude carries out\n"
+                "---\nname: {name}\ndescription: what this flow does, in one line\n# always | ticket-opened | ticket-done | ticket-cancelled | manual\nwhen: manual\n---\n- $ command phx runs (stops at the first error)\n- Text instruction Claude carries out\n"
             ),
         )?;
     }
@@ -168,10 +160,10 @@ pub fn create(name: &str) -> io::Result<PathBuf> {
 }
 
 /// What flows add to the system prompt: the rules, and what runs by itself.
-pub fn prompt(all: &[Flow], machine: &str) -> String {
-    let here = || all.iter().filter(|f| f.runs_on(machine));
+pub fn prompt(all: &[Flow]) -> String {
     let mut parts = vec![];
-    let rules: Vec<String> = here()
+    let rules: Vec<String> = all
+        .iter()
         .filter(|f| f.trigger == Trigger::Always && !f.body.is_empty())
         .map(|f| format!("## {}\n{}", f.name, f.body))
         .collect();
@@ -179,7 +171,8 @@ pub fn prompt(all: &[Flow], machine: &str) -> String {
         parts.push(format!("User rules that apply to every task, whatever the agent:\n{}", rules.join("\n\n")));
     }
     let shown = |s: &Step| if s.shell { format!("$ {}", s.text) } else { s.text.clone() };
-    let auto: Vec<String> = here()
+    let auto: Vec<String> = all
+        .iter()
         .filter(|f| f.trigger.by_ticket() && !f.steps.is_empty())
         .map(|f| {
             format!(
@@ -235,27 +228,19 @@ mod tests {
         assert_eq!(flow("when: ticket-done", "").trigger, Trigger::TicketDone);
         assert_eq!(flow("when: whenever", "").trigger, Trigger::Manual);
         let seed = parse(SEED, Path::new("delivery.md"), false);
-        assert_eq!((seed.trigger, seed.steps.len(), seed.machines.len()), (Trigger::Manual, 4, 0));
+        assert_eq!((seed.trigger, seed.steps.len()), (Trigger::Manual, 4));
     }
 
     #[test]
-    fn runs_only_on_its_computers() {
-        let f = flow("machines: Casa, Work-PC", "x");
-        assert_eq!(["casa", "Work-PC", "work-pc", "other"].map(|m| f.runs_on(m)), [true, true, true, false]);
-        assert!(flow("machines:", "x").runs_on("any"));
-    }
-
-    #[test]
-    fn the_prompt_has_the_rules_and_what_is_automatic_here() {
+    fn the_prompt_has_the_rules_and_what_is_automatic() {
         let all = [
             flow("name: Rule\nwhen: always", "Never push."),
             flow("name: Auto\nwhen: ticket-done", "- $ npm test"),
             flow("name: Hand\nwhen: manual", "- x"),
-            flow("name: Away\nwhen: always\nmachines: other", "x"),
         ];
-        let p = prompt(&all, "here");
+        let p = prompt(&all);
         assert!(p.contains("## Rule\nNever push.") && p.contains("\"Auto\" (when a ticket is done: $ npm test)"));
-        assert!(!p.contains("Hand") && !p.contains("Away"));
-        assert_eq!(prompt(&[], "here"), "");
+        assert!(!p.contains("Hand"));
+        assert_eq!(prompt(&[]), "");
     }
 }

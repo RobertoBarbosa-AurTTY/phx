@@ -11,7 +11,6 @@ engine in Rust. It is the Rust version of `phoenix-a` (TypeScript) and reads and
 | `crates/domain` | the rules: masking, permission, tickets, agents, flows, memory, saved conversations | base |
 | `crates/usage` | what was spent: usage, trace, dashboard, free quota | base, domain |
 | `crates/models` | the backends (DeepSeek, SandBase, Grok), the local proxy, the MCP servers | base, domain, usage |
-| `crates/sync` | sync between computers, `/learning` | base, domain, usage |
 | `crates/security` | audit (reads code) and attack (live target) | base, domain |
 | `crates/pages` | what the pages of the window read: books, maps, architecture, memories, voice | base, domain |
 | `crates/engine` | the state of the chat and what changes it; the contract with the screens | all above |
@@ -29,6 +28,8 @@ engine in Rust. It is the Rust version of `phoenix-a` (TypeScript) and reads and
 
 ## What must not break
 
+- **One computer.** phx keeps its data here and shares it with no other machine or database. The only thing it looks for
+  by itself is a newer release.
 - **Masking**: what goes out passes through `phx_domain::redact` first.
 - **Permission**: what spends money, sends code out or changes the user's files asks first (`phx_domain::always_ask`).
 - **Work projects**: code of a folder marked with `/work` never goes to DeepSeek.
