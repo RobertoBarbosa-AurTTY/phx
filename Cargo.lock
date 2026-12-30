@@ -3417,6 +3417,7 @@ dependencies = [
  "phx-engine",
  "phx-models",
  "phx-pages",
+ "phx-security",
  "phx-usage",
  "ratatui",
  "regex",
@@ -3548,7 +3549,6 @@ dependencies = [
 name = "phx-security"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "chrono",
  "phx-base",
  "regex",

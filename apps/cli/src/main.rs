@@ -82,6 +82,7 @@ fn main() -> ExitCode {
         [mcp, name] if mcp == "mcp" => return phx_engine::mcp::main(name),
         [bench, options @ ..] if bench == "bench" => return measure(options),
         [setup, part] if setup == "setup" => return install(part),
+        [audit, rest @ ..] if audit == "audit" => return scan(rest),
         [version] if version == "--version" || version == "-V" => {
             println!("phx {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
@@ -109,6 +110,29 @@ fn measure(options: &[String]) -> ExitCode {
     let run =
         async { learning::bench::run(&learning::bench::Options::read(options)?, |line| println!("{line}")).await };
     finish(tokio::runtime::Runtime::new().map_err(Into::into).and_then(|r| r.block_on(run)).map(drop))
+}
+
+/// Layer 1 of the security audit: the three read-only tools on a folder, as a readable report.
+/// `phx audit <folder>` prints it; `--json` ends with one JSON object; `--ndjson` streams a JSON event per line.
+fn scan(args: &[String]) -> ExitCode {
+    let mode = if args.iter().any(|a| a == "--ndjson") { "ndjson" } else if args.iter().any(|a| a == "--json") { "json" } else { "text" };
+    let here = std::env::current_dir().unwrap_or_default();
+    let target = args.iter().find(|a| !a.starts_with("--")).map_or(here.clone(), |a| paths::resolve(&here, &paths::expand_home(a)));
+    let run = async {
+        match mode {
+            "ndjson" => {
+                phx_security::run_audit(&target, |e| println!("{}", serde_json::to_string(&e).unwrap_or_default())).await;
+            }
+            "json" => {
+                let mut events = vec![];
+                phx_security::run_audit(&target, |e| events.push(e)).await;
+                println!("{}", serde_json::to_string_pretty(&events).unwrap_or_default());
+            }
+            _ => println!("{}", phx_security::audit_text(&target).await),
+        }
+        Ok(())
+    };
+    finish(tokio::runtime::Runtime::new().map_err(Into::into).and_then(|r| r.block_on(run)))
 }
 
 fn finish(done: Result<()>) -> ExitCode {
