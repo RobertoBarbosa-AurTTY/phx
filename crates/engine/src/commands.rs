@@ -53,6 +53,7 @@ pub(crate) const OWN: &[(&str, &str)] = &[
     ("balance", "DeepSeek: balance, conversation cost and peak hours"),
     ("library", "book reader: /library lists the books · /library ddia 42 opens a page"),
     ("nvim", "opens Neovim inside phx; :q comes back · /nvim file.ts puts the last answer beside it"),
+    ("update", "installs the latest version of phx and starts it again"),
     ("help", "keyboard shortcuts"),
     ("quit", "closes phx"),
 ];
@@ -74,7 +75,8 @@ const TERMINAL: [&str; 4] = ["theme", "sidebar", "quit", "nvim"];
 const NOT_IN_CLAUDE: [&str; 7] =
     ["fast", "focus", "release-notes", "color", "heapdump", "auto-mode-setup", "workflow-launch-exec"];
 /// The front-ends answer these by themselves.
-const FRONT: [&str; 9] = ["theme", "sidebar", "quit", "exit", "nvim", "help", "library", "books", "learning"];
+const FRONT: [&str; 10] =
+    ["update", "theme", "sidebar", "quit", "exit", "nvim", "help", "library", "books", "learning"];
 
 const SHELL_LIMIT: Duration = Duration::from_secs(600);
 

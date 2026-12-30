@@ -41,6 +41,7 @@ pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         save_project,
         new_project,
         speak,
+        update,
     ]
 }
 
@@ -351,6 +352,18 @@ async fn new_project(name: String) -> Answer<PathBuf> {
 #[tauri::command(rename = "voice")]
 async fn speak(ask: voice::Ask) -> Answer<Value> {
     voice::ask(ask).await
+}
+
+/// Installs the latest version. What to say, when phx does not start again by itself.
+#[tauri::command]
+async fn update(app: tauri::AppHandle, engine: State<'_, Handle>) -> Answer<String> {
+    match phx_engine::update::run().await.map_err(|why| format!("Could not update: {why:#}"))? {
+        None => Ok(format!("phx {} is the latest.", phx_engine::VERSION)),
+        Some(new) if engine.busy().await => {
+            Ok(format!("phx {new} is installed: it starts the next time you open phx."))
+        }
+        Some(_) => app.restart(),
+    }
 }
 
 #[cfg(test)]

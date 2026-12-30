@@ -164,6 +164,7 @@ impl App {
             (Some('k'), ..) => self.act("palette"),
             (Some('g'), ..) => self.act("agents"),
             (Some('p'), ..) => self.act("run:notes"),
+            (Some('r'), ..) => self.act("run:update"),
             (Some('b'), ..) => self.act("sidebar"),
             (Some('t'), ..) => self.act("theme"),
             (Some('n'), ..) => self.act("conv:0"),

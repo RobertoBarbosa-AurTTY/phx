@@ -18,6 +18,7 @@ pub mod refs;
 mod sessions;
 mod stream;
 mod syncing;
+pub mod update;
 mod view;
 mod workspace;
 

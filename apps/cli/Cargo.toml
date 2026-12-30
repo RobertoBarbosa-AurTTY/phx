@@ -33,6 +33,5 @@ tempfile.workspace = true
 tokio.workspace = true
 unicode-segmentation = "1"
 unicode-width = "0.2"
-url = "2"
 uuid.workspace = true
 

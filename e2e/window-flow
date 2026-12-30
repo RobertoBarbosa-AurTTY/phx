@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# What a person does in the window: a message, a permission, an answer that is stopped, and coming back.
+# shellcheck source=e2e/window
+source "$(dirname "$0")/window"
+step() { echo "· $1"; }
+shots="${PHX_SHOTS:-$home}"
+start
+input() { click 640 712; }
+
+step "a message and its answer"
+input
+say "hello there"
+heard '"user": "hello there"'
+sleep 1; picture "$shots/1-chat.png"
+
+step "permission"
+input
+say "#perm please"
+heard '"user": "#perm please"'
+sleep 1; picture "$shots/2-permission.png"
+click 354 619
+heard '"permission": "allow"'
+
+step "an answer is stopped"
+input
+say "#forever"
+heard '"user": "#forever"'
+sleep 0.5
+keys Escape
+heard '"control": "interrupt"'
+
+step "closing and opening brings the conversation back"
+stop
+start
+sleep 1; picture "$shots/3-back.png"
+input
+say "go on"
+heard '"user": "go on"'
+heard '"--resume"'
+if grep -i "panicked" "$home/log"; then exit 1; fi
+echo "window: ok"

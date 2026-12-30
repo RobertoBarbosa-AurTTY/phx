@@ -24,6 +24,11 @@ start() {
   xdotool windowmove "$window" 0 0 windowsize "$window" 1280 820 windowfocus "$window"
   sleep 1.5
 }
+# As the user closes it: the button of the window.
+stop() {
+  xdotool windowquit "$window" 2>/dev/null || true
+  timeout 10 tail --pid="$phx" -f /dev/null || { kill "$phx"; wait "$phx" || true; }
+}
 keys() { xdotool key --clearmodifiers "$@"; sleep 0.3; }
 say() { xdotool type --delay 8 "$1"; keys Return; }
 click() { xdotool mousemove "$1" "$2" click 1; sleep 0.4; }

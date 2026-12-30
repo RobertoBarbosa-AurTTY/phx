@@ -72,6 +72,8 @@ pub struct App {
     pub focus: Focus,
     pub tick: usize,
     pub quit: bool,
+    /// Starts again after leaving.
+    pub restart: bool,
     /// Neovim, with this file (or none), is to be opened.
     pub nvim: Option<String>,
     /// Why focus mode has phx covered.
@@ -129,6 +131,7 @@ impl App {
             focus: Focus::Input,
             tick: 0,
             quit: false,
+            restart: false,
             nvim: None,
             lock: None,
             composes: HashMap::new(),
@@ -513,6 +516,7 @@ impl App {
         match name {
             "quit" | "exit" => self.quit = true,
             "help" => self.own = Some(Own::Help),
+            "update" => self.update(),
             "theme" => self.next_theme(),
             "sidebar" => self.toggle_sidebar(),
             "nvim" => self.nvim = Some(arg.into()),
@@ -522,6 +526,19 @@ impl App {
             _ => return false,
         }
         true
+    }
+
+    fn update(&self) {
+        let engine = self.engine.clone();
+        self.engine.notice("looking for a new version…", false);
+        self.after(phx_engine::update::run(), move |app, done| match done {
+            Ok(None) => engine.notice(format!("phx {} is the latest", phx_engine::VERSION), false),
+            Ok(Some(new)) if app.state.app.tabs.iter().any(|t| t.busy) => {
+                engine.notice(format!("phx {new} is installed: it starts the next time you open phx"), false);
+            }
+            Ok(Some(_)) => (app.quit, app.restart) = (true, true),
+            Err(why) => app.error(format!("could not update: {why:#}")),
+        });
     }
 
     fn next_theme(&self) {

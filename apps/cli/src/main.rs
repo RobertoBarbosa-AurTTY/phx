@@ -131,7 +131,7 @@ fn start(args: Option<Args>) -> Result<()> {
     ensure!(folder.is_dir(), "not a directory: {}", folder.display());
     if args.focus && !args.tui {
         // The one installed beside this program, or in the PATH.
-        let beside = std::env::current_exe().ok().map(|p| p.with_file_name("phx-desktop")).filter(|p| p.exists());
+        let beside = Some(paths::program().with_file_name("phx-desktop")).filter(|p| p.exists());
         let desktop = beside.unwrap_or_else(|| "phx-desktop".into());
         let run = std::process::Command::new(desktop).arg("--focus").arg(folder).status();
         let status =
@@ -176,6 +176,12 @@ async fn run(folder: PathBuf, focus: bool) -> Result<()> {
     let done = live(&mut app, &mut screen, patches, work).await;
     drop(screen);
     app.engine.close().await;
+    if app.restart {
+        // The tabs are saved; focus mode is asked for again.
+        let mut again = std::process::Command::new(paths::program());
+        again.args(if focus { &["--focus", "--tui"][..] } else { &[] });
+        return Err(std::os::unix::process::CommandExt::exec(&mut again)).context("could not start again");
+    }
     done
 }
 

@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Every check of phx, side by side, in about a minute once things are built. What could not run is said at the end.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+logs="$(mktemp -d)"
+trap 'rm -rf "$logs"' EXIT
+missing=()
+names=()
+pids=()
+part() {
+  local name="$1"; shift
+  "$@" >"$logs/$name" 2>&1 </dev/null &
+  names+=("$name") pids+=($!)
+}
+# Waits for the parts that were started; shows what the ones that failed said.
+collect() {
+  local failed=0 i
+  for i in "${!pids[@]}"; do
+    if wait "${pids[$i]}"; then echo "✓ ${names[$i]}"; else echo "✗ ${names[$i]}"; tail -n 60 "$logs/${names[$i]}"; failed=1; fi
+  done
+  names=() pids=()
+  [ "$failed" = 0 ] || exit 1
+}
+has() {
+  local program
+  for program in "$@"; do command -v "$program" >/dev/null || return 1; done
+}
+
+[ -d ui/node_modules ] || (cd ui && npm ci --ignore-scripts --no-audit --no-fund) || exit 1
+[ -d ui/public/m3 ] || scripts/studio || exit 1
+
+part ui bash -c 'cd ui && npm test --silent && npm run build --silent && npm run tools --silent'
+part studio bash -c 'cd studio && npm run typecheck --silent'
+part format cargo fmt --all --check
+collect
+# The window carries the page, so it is built after it.
+part build cargo build --workspace
+part lint env CARGO_TARGET_DIR=target/lint cargo clippy --workspace --all-targets
+collect
+
+part tests cargo test --workspace -- --nocapture
+if has tmux python3; then
+  part terminal e2e/terminal-flow
+  part panels e2e/terminal-panels
+else missing+=("the terminal end to end (tmux, python3)"); fi
+if has Xvfb xdotool import; then part window e2e/window-flow; else missing+=("the window end to end (Xvfb, xdotool, ImageMagick)"); fi
+python="${XDG_DATA_HOME:-$HOME/.local/share}/phoenix-a/knowledge-venv/bin/python"
+[ -x "$python" ] || python=python3
+if "$python" -c 'import numpy' 2>/dev/null; then
+  part books bash -c "cd python/knowledge && PYTHONDONTWRITEBYTECODE=1 '$python' -m unittest discover -s tests -q"
+else missing+=("the engine of the books (phx setup books)"); fi
+collect_log="$logs/tests"
+collect
+grep -h "NOT CHECKED" "$collect_log" || true
+for what in "${missing[@]}"; do echo "NOT CHECKED: $what"; done
+echo "all ok"

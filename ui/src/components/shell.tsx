@@ -244,6 +244,11 @@ export function Shell() {
       setDraft(id, blank);
       return openHelp();
     }
+    if (name === "update") {
+      setDraft(id, blank);
+      setNotice("Looking for a new version…");
+      return setNotice(await api.update().catch(String));
+    }
     // The same as in phx: /library, /library ddia, /library ddia 42. "/learning mark …" is phx's.
     if (COMMAND_PAGES[name] && !arg.startsWith("mark")) {
       setDraft(id, blank);

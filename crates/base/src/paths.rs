@@ -41,6 +41,15 @@ pub fn deepseek() -> PathBuf {
     home().join(".cache/deepseek")
 }
 
+/// This program. After an update Linux says that the file which started is deleted: what matters is the new one.
+pub fn program() -> PathBuf {
+    let path = std::env::current_exe().unwrap_or_else(|_| "phx".into());
+    match path.to_str().and_then(|p| p.strip_suffix(" (deleted)")) {
+        Some(path) => path.into(),
+        None => path,
+    }
+}
+
 /// `~` and `~/x` to an absolute path; anything else as it is.
 pub fn expand_home(path: &str) -> PathBuf {
     match path.strip_prefix('~') {

@@ -29,6 +29,7 @@ export function connect(client: string, onPatch: (patch: Patch) => void) {
   patches.onmessage = onPatch;
   return invoke<void>("connect", { client, patches });
 }
+export const update = () => invoke<string>("update");
 export const leave = (client: string) => invoke<void>("leave", { client });
 export const files = (query: string) => invoke<string[]>("files", { query });
 export const agents = () => invoke<Agent[]>("agents");

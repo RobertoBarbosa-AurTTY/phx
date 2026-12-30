@@ -72,8 +72,7 @@ impl Server {
             Self::Memory => json!({"CTUI_PROJECT_DIR": cwd, "CTUI_MEMORY": phx_domain::memory::root()}),
             Self::Radar | Self::Deepseek => json!({}),
         };
-        let phx = std::env::current_exe().unwrap_or_else(|_| "phx".into());
-        json!({"command": phx, "args": ["mcp", self.name()], "env": env})
+        json!({"command": paths::program(), "args": ["mcp", self.name()], "env": env})
     }
 
     fn tools(self) -> Value {

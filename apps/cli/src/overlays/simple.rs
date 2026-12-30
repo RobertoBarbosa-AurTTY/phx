@@ -44,7 +44,7 @@ pub fn prompt(name: &str, title: &str, secret: bool, error: Option<&str>, look: 
     look.boxed(name, body, wide)
 }
 
-const KEYS: [(&str, &str); 28] = [
+const KEYS: [(&str, &str); 29] = [
     ("⏎", "send"),
     ("⇧⏎ / alt+⏎", "new line"),
     ("esc / ^c", "cancel answer"),
@@ -59,6 +59,7 @@ const KEYS: [(&str, &str); 28] = [
     ("pgup / pgdn", "scroll the chat"),
     ("^n", "new conversation"),
     ("^d", "today's usage and savings"),
+    ("^r", "installs the latest phx and starts it again"),
     ("^h", "today's history: time and place of each AI"),
     ("/test", "tests in watch: scoreboard ✓ ✗ and fix · no task, the agent looks"),
     ("alt+1…9", "switch tab"),
