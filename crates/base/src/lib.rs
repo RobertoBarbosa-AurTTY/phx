@@ -5,5 +5,6 @@ pub mod format;
 pub mod frontmatter;
 pub mod jsonl;
 pub mod paths;
+pub mod process;
 pub mod shell;
 pub mod text;

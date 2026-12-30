@@ -9,7 +9,13 @@ workspace = true
 
 [dependencies]
 phx-base.workspace = true
+phx-domain.workspace = true
 anyhow.workspace = true
+axum.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+sha2.workspace = true
+uuid.workspace = true
 chrono.workspace = true
 regex.workspace = true
 serde.workspace = true
