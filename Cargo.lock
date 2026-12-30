@@ -785,6 +785,19 @@ dependencies = [
 [[package]]
 name = "phx-engine"
 version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "phx-base",
+ "phx-domain",
+ "phx-models",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
 
 [[package]]
 name = "phx-models"
