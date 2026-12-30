@@ -14,7 +14,8 @@ A user message sent during a turn waits; cancel_async_message drops it.
 Everything phx sends (argv, user messages, control messages) is appended to $FAKE_LOG as JSON
 lines, and each turn is written to the session transcript under $HOME/.claude/projects like the
 real CLI does, usage included, so phx can reopen it.
-Any call that is not a stream-json session (claude --version, claude -p /usage) exits at once.
+A question by itself (`claude -p --output-format json`) always gets the same answer.
+Any other call that is not a stream-json session (claude --version, claude -p /usage) exits at once.
 """
 import json
 import os
@@ -25,6 +26,8 @@ import threading
 import time
 import uuid
 
+if "--no-session-persistence" in sys.argv and "json" in sys.argv:
+    print(json.dumps({"result": "RESPOSTA: quinta", "total_cost_usd": 0.001}))
 if "--input-format" not in sys.argv:
     sys.exit(0)
 

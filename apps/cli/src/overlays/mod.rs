@@ -4,6 +4,7 @@ mod agents;
 mod dashboard;
 mod file;
 mod history;
+pub mod learning;
 mod lists;
 mod models;
 pub mod reader;
@@ -36,6 +37,14 @@ pub enum Own {
     History { day: Today, tab: HistoryTab, scroll: usize },
     Source { path: PathBuf, line: usize },
     Reader(reader::Reader),
+    Learning(Box<learning::Learning>),
+}
+
+impl Own {
+    /// It takes the whole window.
+    pub fn is_page(&self) -> bool {
+        matches!(self, Self::Reader(_) | Self::Learning(_))
+    }
 }
 
 pub struct Look<'a> {
@@ -55,6 +64,9 @@ pub struct Look<'a> {
     pub answer: &'a Editor,
     pub file: Option<&'a Code>,
     pub now: i64,
+    pub spinner: &'a str,
+    /// How the measurement of the learning panel goes.
+    pub measuring: Option<&'a str>,
 }
 
 impl Look<'_> {
@@ -93,6 +105,7 @@ pub fn own_rows(own: &Own, look: &Look) -> Vec<Row> {
         Own::History { day, tab, scroll } => history::rows(day, *tab, *scroll, look),
         Own::Source { path, line } => source::rows(path, *line, look),
         Own::Reader(r) => reader::rows(r, look),
+        Own::Learning(o) => learning::rows(o, look),
     }
 }
 

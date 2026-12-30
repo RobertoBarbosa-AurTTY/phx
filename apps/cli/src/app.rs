@@ -3,6 +3,8 @@
 use crate::clipboard;
 use crate::editor::{Editor, Token};
 use crate::images::{Attachment, Preview, Previews, Thumb};
+use crate::learning::{Data, bench};
+use crate::overlays::learning::{Learning, PANELS, Panel};
 use crate::overlays::{self, Entry, HistoryTab, Own, reader};
 use crate::screen::Screen;
 use crate::state::State;
@@ -89,6 +91,8 @@ pub struct App {
     pub answer: Editor,
     pub file: Option<Code>,
     entries: OnceCell<Vec<Entry>>,
+    /// The last line of a measurement, which goes on with its panel closed.
+    pub measuring: Option<String>,
     /// The ticket to mark when the list opens.
     wanted_ticket: Option<u32>,
 
@@ -138,6 +142,7 @@ impl App {
             answer: Editor::default(),
             file: None,
             entries: OnceCell::new(),
+            measuring: None,
             wanted_ticket: None,
             scroll: 0,
             selected: None,
@@ -190,7 +195,10 @@ impl App {
     /// Something moves by itself on the screen.
     pub fn animated(&self) -> bool {
         self.lock.is_none()
-            && (self.state.blocks.is_empty() || self.state.app.tabs.iter().any(|t| t.busy) || self.working())
+            && (self.state.blocks.is_empty()
+                || self.measuring.is_some()
+                || self.state.app.tabs.iter().any(|t| t.busy)
+                || self.working())
     }
 
     /// The tab, or an agent it started.
@@ -509,6 +517,8 @@ impl App {
             "sidebar" => self.toggle_sidebar(),
             "nvim" => self.nvim = Some(arg.into()),
             "library" | "books" => self.open_library(arg),
+            // The mark is the engine's.
+            "learning" if arg.split_whitespace().next() != Some("mark") => self.open_learning(arg),
             _ => return false,
         }
         true
@@ -658,6 +668,75 @@ impl App {
         let gap = if editor.before().is_empty() || editor.before().ends_with(char::is_whitespace) { "" } else { " " };
         editor.insert(&format!("{gap}{text} "));
         self.typed();
+    }
+
+    // ---- the learning panel
+
+    fn open_learning(&self, model: &str) {
+        let model = Some(model.to_string()).filter(|m| !m.is_empty());
+        self.after(tokio::task::spawn_blocking(Data::read), move |app, data| {
+            let Ok(data) = data else { return };
+            let panel = Learning::new(data, model.as_deref());
+            if model.is_some() && panel.summary.model != model {
+                let measured = panel.summary.models.join(", ");
+                let measured = if measured.is_empty() { "none" } else { &measured };
+                return app.error(format!("{} was not measured yet · measured: {measured}", model.unwrap_or_default()));
+            }
+            app.open(Own::Learning(Box::new(panel)));
+        });
+    }
+
+    /// Clicks in it. One on the stretch already marked opens its page.
+    fn learning_click(&mut self, kind: &str, rest: &str) {
+        let mut numbers = rest.split(':').map(|n| n.parse().unwrap_or(0));
+        let (a, b) = (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0));
+        let Some(Own::Learning(o)) = &mut self.own else { return };
+        o.confirm = false;
+        match kind {
+            "learnpanel" => o.panel = PANELS[a],
+            "learnweek" => (o.panel, o.week) = (Panel::Curve, a),
+            "learncell" => (o.panel, o.model, o.kind) = (Panel::Models, a, b),
+            "learndot" if (o.panel, o.book, o.dot) == (Panel::Map, a, b) => self.open_place(),
+            _ => (o.panel, o.book, o.dot) = (Panel::Map, a, b),
+        }
+    }
+
+    pub fn open_place(&mut self) {
+        let Some(Own::Learning(o)) = &self.own else { return };
+        if let Some((book, page)) = o.place() {
+            self.open_book(&book, page);
+        }
+    }
+
+    /// The fixed tasks on Sonnet. It spends the plan, so it asks first.
+    pub fn measure(&mut self) {
+        let Some(Own::Learning(o)) = &mut self.own else { return };
+        if self.measuring.is_some() {
+            return;
+        }
+        if !std::mem::take(&mut o.confirm) {
+            o.confirm = true;
+            return;
+        }
+        self.measuring = Some("começando…".into());
+        let later = self.later.clone();
+        let show = move |line: String| {
+            let _ = later.send(Box::new(|app| app.measured(Some(line))));
+        };
+        self.after(async move { bench::run(&bench::Options::default(), show).await }, |app, done| {
+            app.measured(None);
+            match done {
+                Ok(result) => app.engine.notice(format!("measurement done: {result} · /learning"), false),
+                Err(why) => app.error(format!("measurement with failures: {why:#}")),
+            }
+        });
+    }
+
+    fn measured(&mut self, line: Option<String>) {
+        self.measuring = line;
+        if let Some(Own::Learning(o)) = &mut self.own {
+            o.measured(self.measuring.is_none());
+        }
     }
 
     // ---- code in the chat
@@ -1075,6 +1154,8 @@ impl App {
                 }
             }
 
+            ("learnbench", _) => self.measure(),
+            ("learnpanel" | "learnweek" | "learncell" | "learnbook" | "learndot", _) => self.learning_click(kind, rest),
             ("modelpick" | "agentpick" | "flowpick" | "notepick" | "readerbook", Some(i)) => self.pick(i),
             ("histtab", _) => {
                 if let Some(Own::History { tab, scroll, .. }) = &mut self.own {

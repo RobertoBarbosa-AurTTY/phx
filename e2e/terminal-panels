@@ -58,4 +58,21 @@ click "✕ │"
 see "delete?"
 keys n
 see "to be deleted"
+keys Escape
+
+step "what changed is marked, and the tasks are measured"
+say "/learning mark a new prompt"
+see "marked on the learning curve: a new prompt"
+say "/learning"
+see "Nenhuma medição ainda."
+keys r
+see "medir agora?"
+keys r
+see "sonnet · reason-queue"
+see "semana de"
+see "mudou: a new prompt"
+keys Tab
+see "em código: 0%"
+keys Escape
+see "measurement done: sonnet: 5/40 right (12%)"
 echo "terminal, panels: ok"

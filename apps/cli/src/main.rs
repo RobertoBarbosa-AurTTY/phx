@@ -6,6 +6,7 @@ mod focus;
 mod icons;
 mod images;
 mod keys;
+mod learning;
 mod links;
 mod mouse;
 mod nvim;
@@ -34,10 +35,12 @@ use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 const USAGE: &str = "usage: phx [folder] [--focus [--tui]]
+       phx bench [--models sonnet,deepseek-flash,ollama:qwen3:4b] [--reps 5] [--tasks id,id]
 
   folder    opens it in a tab (the current one when there is none)
   --focus   phx-desktop in focus mode (bspwm only): usable only while it is the one window, in fullscreen
   --tui     with --focus, stays in the terminal
+  bench     runs the fixed tasks of /learning on these models: it uses the plan, and DeepSeek is paid
 
 F1 inside phx shows the shortcuts.";
 
@@ -74,6 +77,7 @@ fn main() -> ExitCode {
     match &args[..] {
         // The models' programs start phx's tools this way.
         [mcp, name] if mcp == "mcp" => return phx_engine::mcp::main(name),
+        [bench, options @ ..] if bench == "bench" => return measure(options),
         [version] if version == "--version" || version == "-V" => {
             println!("phx {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
@@ -82,6 +86,19 @@ fn main() -> ExitCode {
     }
     match read_args(&args).and_then(start) {
         Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            eprintln!("phx: {why:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The fixed tasks of the learning panel, on the models that are asked.
+fn measure(options: &[String]) -> ExitCode {
+    let run =
+        async { learning::bench::run(&learning::bench::Options::read(options)?, |line| println!("{line}")).await };
+    match tokio::runtime::Runtime::new().map_err(Into::into).and_then(|r| r.block_on(run)) {
+        Ok(_) => ExitCode::SUCCESS,
         Err(why) => {
             eprintln!("phx: {why:#}");
             ExitCode::FAILURE

@@ -87,8 +87,7 @@ pub fn rows(
     lines: &[LogLine],
     view: &LogsView,
     focused: bool,
-    cols: usize,
-    height: usize,
+    (cols, height): (usize, usize),
     t: &Theme,
     links: &Links,
 ) -> Vec<Row> {
@@ -237,13 +236,13 @@ mod tests {
         let links = Links { cwd: Path::new("/"), books: &[], color: t.blue };
         let info = LogsInfo { spec: "api".into(), live: true, tests: false, score: None, first: 1 };
         let mut view = LogsView { errors_only: true, ..LogsView::default() };
-        let shown = plain(&rows(&info, &lines, &view, false, 100, 8, t, &links));
+        let shown = plain(&rows(&info, &lines, &view, false, (100, 8), t, &links));
         assert_eq!(
             (shown.len(), shown[1].as_str(), shown[4].as_str()),
             (8, "▌ Error: boom", "▌   … +3 lines · click to see all")
         );
         view.detail = Some(Detail { line: 2, text: "at {\"a\":1}".into(), scroll: 0 });
-        let shown = plain(&rows(&info, &lines, &view, false, 100, 6, t, &links));
+        let shown = plain(&rows(&info, &lines, &view, false, (100, 6), t, &links));
         assert!(shown[0].contains("error  line 2 of 7"), "{shown:?}");
         assert_eq!(&shown[1..5], ["  at", "  {", "    \"a\": 1", "  }"]);
     }

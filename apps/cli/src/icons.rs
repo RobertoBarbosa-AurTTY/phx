@@ -20,7 +20,6 @@ icons! {
     cap_l: "\u{E0B6}", "▐";
     cap_r: "\u{E0B4}", "▌";
     trash: "\u{F01B4}", "✕";
-    shield: "\u{F0565}", "◆";
     bug: "\u{F00E4}", "⤴";
     console: "\u{F018D}", "▤";
     alert: "\u{F0026}", "⚠";
@@ -44,7 +43,6 @@ icons! {
     sync: "\u{F04E6}", "⟳";
     reset: "\u{F06B0}", "↺";
     flash: "\u{F0241}", "⚡";
-    expand: "\u{F013E}", "»";
     deepseek: "◈", "◈";
     grok: "⊘", "⊘";
 }

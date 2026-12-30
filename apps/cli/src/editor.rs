@@ -103,7 +103,7 @@ impl Editor {
         let column = self.before()[start..].chars().count();
         self.cursor = start - 1;
         self.home();
-        self.to_column(column);
+        self.go_to_column(column);
         true
     }
 
@@ -114,11 +114,11 @@ impl Editor {
         }
         let column = self.before()[self.line_start()..].chars().count();
         self.cursor = end + 1;
-        self.to_column(column);
+        self.go_to_column(column);
         true
     }
 
-    fn to_column(&mut self, column: usize) {
+    fn go_to_column(&mut self, column: usize) {
         let line = &self.value[self.cursor..self.line_end()];
         self.cursor += line.char_indices().nth(column).map_or(line.len(), |(i, _)| i);
     }

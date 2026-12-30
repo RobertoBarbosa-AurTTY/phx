@@ -64,8 +64,7 @@ impl Screen {
         let tab = &state.tab;
         let spinner = FRAMES[app.tick % FRAMES.len()];
         let middle = height - 3;
-        // A book takes the whole window.
-        let whole = matches!(app.own, Some(Own::Reader(_)));
+        let whole = app.own.as_ref().is_some_and(Own::is_page);
         s.sidebar = if whole || !app.sidebar || cols < 80 { 0 } else { (cols / 5).clamp(26, 34) };
         s.chat_x = if s.sidebar > 0 { s.sidebar + 1 } else { 0 };
         s.chat_cols = cols - s.chat_x;
@@ -168,10 +167,12 @@ impl Screen {
             agents: &app.agents,
             tickets: &app.tickets,
             books: &app.books,
-            entries: &app.entries(),
+            entries: app.entries(),
             answer: &app.answer,
             file: app.file.as_ref(),
             now,
+            spinner,
+            measuring: app.measuring.as_deref(),
         };
         let over = match (&app.own, &state.overlay) {
             (Some(own), _) => Some(overlays::own_rows(own, &look)),
@@ -194,7 +195,8 @@ impl Screen {
             s.put(rows, s.chat_x, CHAT_TOP, s.chat_cols);
         }
         if let Some(info) = state.logs.as_ref().filter(|_| s.logs_h > 0) {
-            let rows = logs::rows(info, &state.lines, &app.logs, app.focus == Focus::Logs, inner, s.logs_h, t, &links);
+            let rows =
+                logs::rows(info, &state.lines, &app.logs, app.focus == Focus::Logs, (inner, s.logs_h), t, &links);
             let sides = |r: Row| Row {
                 action: r.action.clone(),
                 bg: None,
@@ -334,14 +336,5 @@ impl Screen {
                 x += width(&s.text);
             }
         }
-    }
-
-    /// Without colours, for the tests.
-    #[cfg(test)]
-    pub fn plain(&self, cols: u16, rows: u16) -> Vec<String> {
-        let mut buffer = Buffer::empty(ratatui::layout::Rect::new(0, 0, cols, rows));
-        self.draw(&mut buffer, ratatui::style::Color::Reset);
-        let line = |y| (0..cols).map(|x| buffer[(x, y)].symbol()).collect::<String>().trim_end().to_string();
-        (0..rows).map(line).collect()
     }
 }

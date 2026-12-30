@@ -42,7 +42,9 @@ pub struct Options<'a> {
 
 /// Answers already drawn: a long conversation is not laid out again at every frame.
 #[derive(Default)]
-pub struct Cache(RefCell<HashMap<String, (Arc<Block>, u64, Vec<Row>)>>);
+pub struct Cache(RefCell<HashMap<String, Drawn>>);
+/// From which block, and with which options.
+type Drawn = (Arc<Block>, u64, Vec<Row>);
 
 #[derive(Default)]
 pub struct Chat {

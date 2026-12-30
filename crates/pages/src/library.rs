@@ -229,6 +229,21 @@ pub async fn search_meaning(query: &str, book: Option<&str>) -> Result<Vec<Passa
     Ok(hits.into_iter().map(|h| Passage { slug: h.slug, page: h.page, text: short(h.text) }).collect())
 }
 
+/// The four best passages for a question, with their references, for a model to answer from. The slow and precise search.
+pub async fn passages(query: &str) -> std::io::Result<String> {
+    #[derive(serde::Deserialize)]
+    struct Hit {
+        r#ref: String,
+        text: String,
+    }
+    let mut command = engine();
+    command.args(["search", "--json", "-k", "4", "--", query]);
+    let out = python::output(command, Duration::from_secs(300)).await?;
+    let hits: Vec<Hit> = serde_json::from_slice(&out)?;
+    let all: Vec<String> = hits.iter().map(|h| format!("[{}]\n{}", h.r#ref, h.text)).collect();
+    Ok(all.join("\n\n"))
+}
+
 /// The command line of the Knowledge Engine, on the user's library.
 pub(crate) fn engine() -> tokio::process::Command {
     let mut command = phx_base::shell::command(Part::Knowledge.python());

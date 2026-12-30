@@ -52,7 +52,7 @@ impl App {
         }
         let Some((action, from)) = self.screen.hit(x, y) else {
             // Outside a box closes it, but nothing being written is lost that way, nor the book.
-            let writing = self.file.is_some() || matches!(self.own, Some(Own::Reader(_)));
+            let writing = self.file.is_some() || self.own.as_ref().is_some_and(Own::is_page);
             if !writing && (self.own.is_some() || self.state.overlay.is_some()) {
                 self.close();
             }

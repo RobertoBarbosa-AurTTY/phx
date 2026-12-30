@@ -167,8 +167,9 @@ fn quote(lines: &[&str], cols: usize, t: &Theme) -> Vec<Row> {
     }
     let bar = ink("▌ ", color);
     let mut rows = vec![row(vec![bar.clone(), ink(format!("{icon} {label}"), color).bold()])];
+    let bar = [bar];
     for l in &lines {
-        rows.extend(wrap_with(&inline(l, t, &seg("").fg(t.text)), cols, &[bar.clone()], &[bar.clone()]));
+        rows.extend(wrap_with(&inline(l, t, &seg("").fg(t.text)), cols, &bar, &bar));
     }
     rows.into_iter().map(|r| r.bg(t.tool_bg)).collect()
 }
@@ -235,8 +236,8 @@ pub fn inline(text: &str, t: &Theme, base: &Seg) -> Vec<Seg> {
         } else if let Some(m) = IMAGE.captures(token) {
             let name = if m[1].is_empty() { m[2].rsplit('/').next().unwrap_or("image") } else { &m[1] };
             link(format!("{} {name}", I.image), t.blue).action(format!("img:{}", &m[2]))
-        } else if token.starts_with('[') {
-            link(token[1..].split(']').next().unwrap_or_default().into(), t.blue)
+        } else if let Some(name) = token.strip_prefix('[') {
+            link(name.split(']').next().unwrap_or_default().into(), t.blue)
         } else if token.starts_with("~~") {
             Seg { strike: true, ..base.with(inside(2)) }
         } else {

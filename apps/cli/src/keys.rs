@@ -3,6 +3,7 @@
 use crate::app::{App, Focus};
 use crate::clipboard;
 use crate::editor::Editor;
+use crate::overlays::learning::{PANELS, Panel};
 use crate::overlays::{self, HistoryTab, Own, reader, requests_scroll, tickets_scroll};
 use crate::view::code::Code;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -400,7 +401,29 @@ impl App {
                 self.act("srcmention")
             }
             Some(Own::Reader(_)) => self.reader_key(key),
+            Some(Own::Learning(_)) => self.learning_key(key),
             _ => {}
+        }
+    }
+
+    fn learning_key(&mut self, key: &KeyEvent) {
+        let Some(Own::Learning(o)) = &mut self.own else { return };
+        if letter(key) == Some('r') {
+            return self.measure();
+        }
+        if std::mem::take(&mut o.confirm) {
+            return;
+        }
+        match (key.code, letter(key)) {
+            (KeyCode::Tab, _) => o.turn(true),
+            (KeyCode::BackTab, _) => o.turn(false),
+            (_, Some(n @ '1'..='3')) => o.panel = PANELS[n as usize - '1' as usize],
+            (KeyCode::Left, _) | (_, Some('h')) => o.step(-1, 0),
+            (KeyCode::Right, _) | (_, Some('l')) => o.step(1, 0),
+            (_, Some('m')) => o.next_model(),
+            (_, Some('n')) => o.next_miss(),
+            (KeyCode::Enter, _) if o.panel == Panel::Map => self.open_place(),
+            _ => step(key).into_iter().for_each(|by| o.step(0, by)),
         }
     }
 
