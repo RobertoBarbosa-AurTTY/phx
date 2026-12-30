@@ -76,7 +76,7 @@ impl Flow {
 
 const SEED: &str = include_str!("../seeds/delivery.md");
 
-fn folder() -> PathBuf {
+pub fn folder() -> PathBuf {
     paths::config().join("flows")
 }
 

@@ -70,7 +70,7 @@ fn now() -> String {
     format!("{}T{}", format::day(&d), format::clock(&d))
 }
 
-fn parse_when(s: &str) -> Option<DateTime<Local>> {
+pub fn parse_when(s: &str) -> Option<DateTime<Local>> {
     let day = NaiveDate::parse_from_str(s.get(..10)?, "%Y-%m-%d").ok()?;
     let time = s.get(..16).and_then(|s| NaiveDateTime::parse_from_str(&s.replace(' ', "T"), "%Y-%m-%dT%H:%M").ok());
     Local.from_local_datetime(&time.or_else(|| day.and_hms_opt(0, 0, 0))?).earliest()
@@ -123,11 +123,17 @@ fn one_line(s: &str) -> String {
     s.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
-fn name_of(id: u32, title: &str) -> String {
+/// The name of a ticket's note.
+pub fn name_of(id: u32, title: &str) -> String {
     // What a file name, or a Markdown link to it, does not take.
     let title: String = title.chars().filter(|c| !"\\/:*?\"<>|#^[]".contains(*c) && !c.is_control()).collect();
     let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect();
     format!("T-{id:04} {}.md", if title.is_empty() { "ticket" } else { title.trim() })
+}
+
+/// Stands for the uid of a note that has none.
+pub fn legacy_uid(path: &Path) -> String {
+    format!("note:{}", paths::base_name(path))
 }
 
 pub fn parse(text: &str, path: &Path) -> Option<Ticket> {
@@ -145,7 +151,7 @@ pub fn parse(text: &str, path: &Path) -> Option<Ticket> {
     Some(Ticket {
         id,
         // Notes from before the database have no uid: the file name stands in for it.
-        uid: take("uid").unwrap_or_else(|| format!("note:{}", paths::base_name(path))),
+        uid: take("uid").unwrap_or_else(|| legacy_uid(path)),
         title: line(0).unwrap_or_else(|| format!("Ticket {id}")),
         status,
         project: take("project").unwrap_or_default(),

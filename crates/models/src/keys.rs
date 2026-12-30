@@ -23,8 +23,12 @@ impl Key {
         }
     }
 
+    pub fn file_name(self) -> &'static str {
+        self.names().1
+    }
+
     pub fn file(self) -> PathBuf {
-        paths::config().join(self.names().1)
+        paths::config().join(self.file_name())
     }
 
     pub fn read(self) -> Option<String> {

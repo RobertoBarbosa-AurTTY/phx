@@ -27,21 +27,28 @@ phx-engine = { path = "crates/engine" }
 phx-pages = { path = "crates/pages" }
 phx-usage = { path = "crates/usage" }
 
+aes-gcm = "0.10"
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 futures-util = { version = "0.3", default-features = false }
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 fancy-regex = "0.14"
+hmac = "0.12"
 regex = "1"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
+scrypt = { version = "0.11", default-features = false }
 serde = { version = "1", features = ["derive", "rc"] }
 sha2 = "0.10"
 serde_json = { version = "1", features = ["preserve_order"] }
 tempfile = "3"
 thiserror = "2"
+tokio-postgres = { version = "0.7", features = ["with-chrono-0_4"] }
+tokio-postgres-rustls = "0.13"
 tokio = { version = "1", features = ["full"] }
+webpki-roots = "1"
 uuid = { version = "1", features = ["v4"] }
 
 [profile.release]

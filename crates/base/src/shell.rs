@@ -91,6 +91,13 @@ pub fn detach(program: &str, args: &[&str]) -> bool {
     cmd.spawn().is_ok()
 }
 
+/// To the desktop's trash; false when it could not.
+pub async fn trash(files: &[PathBuf]) -> bool {
+    let mut cmd = command("gio");
+    cmd.arg("trash").arg("--").args(files).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.status().await.is_ok_and(|s| s.success())
+}
+
 pub async fn git_branch(cwd: &Path) -> Option<String> {
     let out = output("git", &["rev-parse", "--abbrev-ref", "HEAD"], Some(cwd), Duration::from_secs(2)).await?;
     Some(out.trim().to_string()).filter(|b| !b.is_empty())

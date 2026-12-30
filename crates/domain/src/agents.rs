@@ -27,7 +27,7 @@ const SEEDS: [(&str, &str); 3] = [
     ("tutor", include_str!("../seeds/tutor.md")),
 ];
 
-fn folder() -> PathBuf {
+pub fn folder() -> PathBuf {
     paths::config().join("agents")
 }
 

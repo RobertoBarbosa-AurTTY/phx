@@ -10,7 +10,6 @@ workspace = true
 [dependencies]
 phx-base.workspace = true
 
-anyhow.workspace = true
 chrono.workspace = true
 fancy-regex.workspace = true
 regex.workspace = true
