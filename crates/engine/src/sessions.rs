@@ -129,6 +129,7 @@ impl Engine {
                 radar: choices::installed("grok"),
                 deepseek: orchestrated,
                 codegraph: tab.mode != Mode::Chat && phx_codegraph::applies(&tab.cwd),
+                codetrust: tab.mode != Mode::Chat && phx_trust::applies(&tab.cwd),
                 no_code_delegation: work::is_work(&tab.cwd),
                 library: library::mcp_server(),
                 agents: !free,

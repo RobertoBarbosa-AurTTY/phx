@@ -7,5 +7,6 @@ export const PAGES = [
   { href: "/security", name: "security" },
   { href: "/codegraph", name: "codegraph" },
   { href: "/agentops", name: "agentops" },
+  { href: "/codetrust", name: "codetrust" },
 ] as const;
 export type PageHref = (typeof PAGES)[number]["href"];

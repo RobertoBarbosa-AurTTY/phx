@@ -55,6 +55,7 @@ pub struct Options {
     pub deepseek: bool,
     /// The graph of the code, in a project that has one.
     pub codegraph: bool,
+    pub codetrust: bool,
     /// A work project: its code does not go out.
     pub no_code_delegation: bool,
     /// The server of the books, when it is installed.
@@ -113,6 +114,7 @@ fn arguments(o: &Options) -> Vec<String> {
         (mcp::Server::Radar, o.radar),
         (mcp::Server::Deepseek, o.deepseek),
         (mcp::Server::Codegraph, o.codegraph),
+        (mcp::Server::Codetrust, o.codetrust),
     ] {
         if on {
             servers.insert(server.name().into(), server.config(&o.cwd));
@@ -252,6 +254,7 @@ mod tests {
             radar: true,
             deepseek: true,
             codegraph: true,
+            codetrust: true,
             no_code_delegation: true,
             library: Some(json!({"command": "python"})),
             ..Options::default()
@@ -263,11 +266,11 @@ mod tests {
         assert!(args.contains(&"--fork-session".into()) && !args.contains(&"--effort".into()));
         let servers: Value = serde_json::from_str(after(&args, "--mcp-config")[0]).unwrap();
         let names: Vec<_> = servers["mcpServers"].as_object().unwrap().keys().collect();
-        assert_eq!(names, ["tickets", "memory", "radar", "deepseek", "codegraph", "library"]);
+        assert_eq!(names, ["tickets", "memory", "radar", "deepseek", "codegraph", "codetrust", "library"]);
         assert_eq!(servers["mcpServers"]["tickets"]["env"]["CTUI_PROJECT"], "shop");
         let allowed = after(&args, "--allowedTools");
-        // What spends, sends code out or changes files always asks.
-        for asks in ["radar_search", "delegate_code", "apply_delegation"] {
+        // What spends, sends code out, runs the project or changes files always asks.
+        for asks in ["radar_search", "delegate_code", "apply_delegation", "codetrust_check"] {
             assert!(!allowed.iter().any(|t| t.contains(asks)), "{asks}");
         }
         let denied = after(&args, "--disallowedTools");

@@ -45,6 +45,10 @@ pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         code_graph,
         code_impact,
         code_source,
+        trust_now,
+        trust_history,
+        trust_check,
+        trust_stop,
         speak,
         update,
         audit,
@@ -510,6 +514,57 @@ async fn code_impact(engine: State<'_, Handle>, cwd: String, file: String) -> An
 async fn code_source(engine: State<'_, Handle>, cwd: String, file: String) -> Answer<String> {
     let dir = open_folder(&engine, &cwd).await?;
     blocking(move || phx_codegraph::source(&dir, &file)).await?
+}
+
+// ---- whether what changed is verified
+
+/// Tells the check that is running, if one is, to stop.
+#[derive(Default)]
+pub struct Checking(tokio::sync::Mutex<Option<tokio::sync::watch::Sender<bool>>>);
+
+#[tauri::command]
+async fn trust_now(engine: State<'_, Handle>, cwd: String) -> Answer<phx_trust::Now> {
+    phx_trust::now(&open_folder(&engine, &cwd).await?).await
+}
+
+#[tauri::command]
+async fn trust_history() -> Answer<Vec<phx_trust::Past>> {
+    blocking(phx_trust::history).await
+}
+
+/// Runs the types and the tests of the project, so only for the button of the page. Its id.
+#[tauri::command]
+async fn trust_check(
+    engine: State<'_, Handle>,
+    checking: State<'_, Checking>,
+    cwd: String,
+    request: String,
+    said: String,
+    events: Channel<phx_trust::Stage>,
+) -> Answer<String> {
+    let dir = open_folder(&engine, &cwd).await?;
+    let (tx, stop) = tokio::sync::watch::channel(false);
+    {
+        let mut running = checking.0.lock().await;
+        // Its receiver is gone when it ended.
+        if running.as_ref().is_some_and(|tx| tx.receiver_count() > 0) {
+            return Err("Another check is running: wait for it, or stop it.".into());
+        }
+        *running = Some(tx);
+    }
+    let asked = phx_trust::Asked { by: phx_trust::By::You, request, said };
+    let done = phx_trust::check(&dir, asked, stop, |stage| {
+        let _ = events.send(stage.clone());
+    });
+    Ok(done.await?.id)
+}
+
+#[tauri::command]
+async fn trust_stop(checking: State<'_, Checking>) -> Answer<()> {
+    if let Some(tx) = checking.0.lock().await.as_ref() {
+        let _ = tx.send(true);
+    }
+    Ok(())
 }
 
 // ---- the voice

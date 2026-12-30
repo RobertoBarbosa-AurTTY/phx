@@ -3665,6 +3665,7 @@ dependencies = [
  "phx-engine",
  "phx-pages",
  "phx-security",
+ "phx-trust",
  "phx-usage",
  "serde",
  "serde_json",
@@ -3705,6 +3706,7 @@ dependencies = [
  "phx-domain",
  "phx-models",
  "phx-pages",
+ "phx-trust",
  "phx-usage",
  "regex",
  "reqwest",
@@ -3764,6 +3766,22 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "phx-trust"
+version = "0.1.0"
+dependencies = [
+ "phx-base",
+ "phx-domain",
+ "phx-security",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
  "uuid",

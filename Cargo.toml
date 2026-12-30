@@ -26,6 +26,7 @@ phx-engine = { path = "crates/engine" }
 phx-pages = { path = "crates/pages" }
 phx-usage = { path = "crates/usage" }
 phx-codegraph = { path = "crates/codegraph" }
+phx-trust = { path = "crates/trust" }
 
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }

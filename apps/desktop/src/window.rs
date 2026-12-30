@@ -44,6 +44,7 @@ fn open_outside(url: &Url) {
 
 pub fn open(app: &AppHandle, engine: Handle, focus: bool) -> tauri::Result<()> {
     app.manage(engine);
+    app.manage(crate::commands::Checking::default());
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
         .title("Phoenix")
         .inner_size(1280.0, 820.0)

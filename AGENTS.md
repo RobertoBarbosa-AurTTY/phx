@@ -13,6 +13,7 @@ engine in Rust. It is the Rust version of `phoenix-a` (TypeScript) and reads and
 | `crates/models` | the backends (DeepSeek, SandBase, Grok), the local proxy, the MCP servers | base, domain, usage |
 | `crates/security` | audit (reads code) and attack (live target) | base, domain |
 | `crates/codegraph` | the graph of a project of TypeScript or JavaScript: files, symbols, imports, cycles, what a change reaches | base |
+| `crates/trust` | CodeTrust: what changed since the last commit, checked by the tools of the project, and the verdict | base, domain, security |
 | `crates/pages` | what the pages of the window read: books, maps, architecture, memories, voice | base, domain |
 | `crates/engine` | the state of the chat and what changes it; the contract with the screens | all above |
 | `apps/cli`, `apps/desktop` | terminal and window: they only draw and forward | all |
