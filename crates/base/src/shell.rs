@@ -13,6 +13,8 @@ const KEPT: usize = 200_000;
 pub struct Output {
     pub text: String,
     pub code: i32,
+    /// phx ended it: it took too long, or it was told to stop.
+    pub cut: bool,
 }
 
 /// Where programs are looked for. A window opened from the menu of the desktop does not get what the user's shell adds.
@@ -84,17 +86,22 @@ pub async fn run(line: &str, cwd: &Path, limit: Duration) -> Output {
     let shell = env::var("SHELL").filter(|_| cfg!(unix)).unwrap_or_else(|| "sh".into());
     let mut cmd = command(shell);
     cmd.arg("-c").arg(line).current_dir(cwd).envs(env::secrets());
+    finish(cmd, limit, std::future::pending()).await
+}
+
+/// The same for a command from [`command`], which also ends, with all it started, as soon as `stop` does.
+pub async fn finish(mut cmd: Command, limit: Duration, stop: impl Future<Output = ()>) -> Output {
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = match cmd.spawn() {
         Ok(child) => child,
-        Err(e) => return Output { text: e.to_string(), code: 127 },
+        Err(e) => return Output { text: e.to_string(), code: 127, cut: false },
     };
     let pid = child.id();
     let (Some(mut out), Some(mut err)) = (child.stdout.take(), child.stderr.take()) else {
-        return Output { text: "no output pipe".into(), code: 127 };
+        return Output { text: "no output pipe".into(), code: 127, cut: false };
     };
     let mut kept: Vec<u8> = Vec::new();
-    let done = tokio::time::timeout(limit, async {
+    let reading = async {
         let (mut a, mut b) = ([0u8; 8192], [0u8; 8192]);
         let (mut out_open, mut err_open) = (true, true);
         while out_open || err_open {
@@ -107,24 +114,29 @@ pub async fn run(line: &str, cwd: &Path, limit: Duration) -> Output {
             }
         }
         child.wait().await.ok().and_then(|s| s.code()).unwrap_or(1)
-    })
-    .await;
+    };
+    let done = tokio::select! {
+        code = reading => Ok(code),
+        () = tokio::time::sleep(limit) => Err(format!("timed out after {}s", limit.as_secs())),
+        () = stop => Err("stopped".into()),
+    };
     let start = kept.len().saturating_sub(KEPT);
     let mut text = String::from_utf8_lossy(&kept[start..]).into_owned();
+    let cut = done.is_err();
     let code = match done {
         Ok(code) => code,
-        Err(_) => {
+        Err(why) => {
             if let Some(pid) = pid {
                 kill_group(pid, "-KILL").await;
             }
-            text.push_str(&format!("\n[timed out after {}s]", limit.as_secs()));
+            text.push_str(&format!("\n[{why}]"));
             1
         }
     };
     if text.is_empty() {
         text = "(no output)".into();
     }
-    Output { text, code }
+    Output { text, code, cut }
 }
 
 /// The stdout of a program that ended well within `limit`. Arguments go as they are: no shell reads them.
@@ -222,6 +234,15 @@ mod tests {
         assert_eq!(r.code, 1);
         assert!(r.text.contains("timed out"));
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn one_told_to_stop_ends_with_its_children() {
+        let mut cmd = command("sh");
+        cmd.args(["-c", "echo a; sleep 30 & sleep 30"]);
+        let started = std::time::Instant::now();
+        let r = finish(cmd, Duration::from_secs(20), tokio::time::sleep(Duration::from_millis(300))).await;
+        assert!(r.cut && r.text.contains("[stopped]") && started.elapsed() < Duration::from_secs(5), "{}", r.text);
     }
 
     #[test]

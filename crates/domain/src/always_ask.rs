@@ -413,6 +413,7 @@ mod tests {
             ("mcp__deepseek__apply_delegation", Some(Deletes)),
             ("mcp__radar__radar_search", None),
             ("mcp__codegraph__codegraph_impact", None),
+            ("mcp__codetrust__codetrust_check", None),
             ("mcp__library__search_library", None),
             ("mcp__neon__run_sql", Some(Database)),
             ("mcp__github__merge_pull_request", Some(Git)),

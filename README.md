@@ -12,6 +12,7 @@ AI building. In a window (`phx-desktop`, Tauri) and in the terminal (`phx`), ove
 - **Memory and library.** What the agents remember, and your books, at hand for them and for you.
 - **Same engine, two faces.** The terminal and the window draw the same state from `crates/engine`; a feature
   that makes sense in both works in both.
+- **CodeTrust.** Whether what an agent changed is verified, by what ran and not by what it says. See [CodeTrust](#codetrust).
 - **Security built in.** A read-only **audit** of a folder (`phx audit`) and a live **attacker** of a running
   target (`phx attack`), each with the exact command or request that proves a finding. See [Security](#security).
 - **Local and private.** The window opens no TCP port but the model proxy on `127.0.0.1`; what the user sends
@@ -117,10 +118,39 @@ stall. The events stay on this computer, in `~/.local/state/phoenix-a/agentops.j
 
 Not there yet: what the agents of an agent do, a limit of tokens for each agent, and going on with agents after phx closes.
 
+## CodeTrust
+
+An agent that says "done, all tests pass" proves nothing. The window's **CodeTrust** tab checks what is different from the last
+commit and gives a verdict made only of what was seen:
+
+| Stage | What runs |
+|---|---|
+| Changes | git. It also tells a change that makes itself easier to approve: a test deleted or turned off, the types silenced, the command that checks changed |
+| Types | the script `typecheck`, or `tsc --noEmit`, `deno check`, `cargo check` |
+| Tests | the command of `/test`, or the script `test`, or `cargo test` |
+| Security | gitleaks, semgrep and osv-scanner, those that are installed, on what changed; what was in other lines is not counted |
+
+**Rejected**: a stage failed. **Needs your review**: a pattern that may be a serious flaw. **Incomplete**: something was not
+verified, and it says why. **Approved with warnings**: a tool is missing, a test was skipped, or a smaller finding.
+**Approved**: every stage ran and found nothing, which does not mean that the code is correct. A stage that did not run never
+counts as passed, and neither do tests that ended well without any test in them.
+
+The tab shows the commands before you press **Check my changes**. Agents have the tool `codetrust_check`, which asks for your
+permission as a command does; after 3 checks in a row that did not pass, they are told to stop and ask you. **Ask for the
+correction** writes the findings in the chat box, and you send them.
+
+The commands come from the files of the project, never from a model, and run once, with a limit of time (5 minutes for the
+types, 10 for the tests) and without the variables of your environment, where keys may be. They are not isolated from the
+network or the disk: check only code that you would run. The checks stay on this computer, in
+`~/.local/state/phoenix-a/codetrust.jsonl`, masked.
+
+Not there yet: rules of business and contracts, the comparison with how the tests were before the change, a review by another
+model, a policy for each project, and holding a task of AgentOps until its check passes.
+
 ## Layout
 
 See `AGENTS.md` for the crate map and the rules. In short: `crates/{base,domain,usage,models,security,
-codegraph,pages,engine}` hold the engine; `apps/{cli,desktop}` only draw and forward; `ui/` is the window's page.
+codegraph,trust,pages,engine}` hold the engine; `apps/{cli,desktop}` only draw and forward; `ui/` is the window's page.
 
 ## License
 

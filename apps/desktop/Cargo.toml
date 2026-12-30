@@ -23,6 +23,7 @@ phx-domain.workspace = true
 phx-engine.workspace = true
 phx-pages.workspace = true
 phx-security.workspace = true
+phx-trust.workspace = true
 phx-usage.workspace = true
 base64.workspace = true
 chrono.workspace = true
