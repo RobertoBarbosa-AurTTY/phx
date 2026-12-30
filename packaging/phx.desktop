@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=phx
+GenericName=AI chat
+Comment=Chat for Claude Code and other models, with a built-in security workbench
+Exec=phx-desktop %U
+Icon=phx
+Terminal=false
+Categories=Development;Utility;
+StartupWMClass=phx

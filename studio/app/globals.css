@@ -1407,7 +1407,7 @@ input.m3-number {
   }
 }
 
-/* phx-web rule: no visible scrollbars, anywhere; wheel, touch and keyboard still scroll. */
+/* phx window rule: no visible scrollbars, anywhere; wheel, touch and keyboard still scroll. */
 * {
   scrollbar-width: none !important;
 }

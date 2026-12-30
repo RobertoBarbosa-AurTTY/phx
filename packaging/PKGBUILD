@@ -1,0 +1,35 @@
+# Maintainer: Roberto Carlos
+pkgname=phx
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Chat for Claude Code and other models (terminal + window), one Rust engine, with a security workbench"
+arch=('x86_64' 'aarch64')
+url="https://github.com/RobertoBarbosa-AurTTY/phx"
+license=('MIT')
+depends=('webkit2gtk-4.1' 'gtk3')
+makedepends=('rust' 'cargo' 'nodejs' 'npm')
+optdepends=(
+  'gitleaks: secret scanning for phx audit'
+  'osv-scanner: dependency scanning for phx audit'
+  'semgrep: code scanning for phx audit'
+  'python: the books (phx setup books) and the voice (phx setup voice)'
+)
+options=('!lto')
+
+# Built from the working tree (the repo is not public yet). Run makepkg from this folder.
+build() {
+  cd "$startdir/.."
+  ( cd ui && npm ci --ignore-scripts --no-audit --no-fund )
+  [ -d ui/public/m3 ] || scripts/studio
+  ( cd ui && npm run build && npm run tools )
+  cargo build --release --locked -p phx -p phx-desktop
+}
+
+package() {
+  cd "$startdir/.."
+  install -Dm755 target/release/phx "$pkgdir/usr/bin/phx"
+  install -Dm755 target/release/phx-desktop "$pkgdir/usr/bin/phx-desktop"
+  install -Dm644 packaging/phx.desktop "$pkgdir/usr/share/applications/phx.desktop"
+  install -Dm644 apps/desktop/icons/icon.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/phx.png"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Builds the release of phx: the window's page, both binaries, and the tar.gz + .sha256 that `/update`
+# downloads. The artifact names match crates/engine/src/update.rs, so a release built here self-updates.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+arch="$(uname -m)"
+name="phx-${version}-${arch}-linux"
+out="dist"
+
+echo "→ building the window's page (ui + studio)"
+[ -d ui/node_modules ] || (cd ui && npm ci --ignore-scripts --no-audit --no-fund)
+[ -d ui/public/m3 ] || scripts/studio
+(cd ui && npm run build --silent && npm run tools --silent)
+
+echo "→ building phx and phx-desktop (release)"
+cargo build --release --locked -p phx -p phx-desktop
+
+echo "→ packing ${name}.tar.gz"
+rm -rf "$out"; mkdir -p "$out"
+tar -czf "$out/${name}.tar.gz" -C target/release phx phx-desktop
+( cd "$out" && sha256sum "${name}.tar.gz" > "${name}.tar.gz.sha256" )
+
+echo "ready:"
+ls -lh "$out"
+echo
+echo "To cut a release: tag v${version}, then upload both files in $out/ as the release assets."

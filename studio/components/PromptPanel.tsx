@@ -425,7 +425,7 @@ export function PromptPanel({
   }, [cover]);
 
   const copy = async () => {
-    // Inside phx-web, the page around offers to take this prompt to the chat, whether or not the clipboard works.
+    // Inside the phx window, the page around offers to take this prompt to the chat, whether or not the clipboard works.
     if (window.parent !== window) window.parent.postMessage({ m3e: "prompt", text }, window.location.origin);
     try {
       await navigator.clipboard.writeText(text);

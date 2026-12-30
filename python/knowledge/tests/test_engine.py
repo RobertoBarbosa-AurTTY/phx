@@ -176,7 +176,7 @@ class SnapshotTest(unittest.TestCase):
 
 
 class TuningTest(unittest.TestCase):
-    """The version chosen in the lab of phx-web: absent or broken, the search stays the original."""
+    """The version chosen in the lab of phx: absent or broken, the search stays the original."""
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
