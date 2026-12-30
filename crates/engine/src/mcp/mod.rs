@@ -87,7 +87,7 @@ impl Server {
 
     async fn call(self, tool: &str, args: &Input) -> anyhow::Result<String> {
         match self {
-            Self::Tickets => tickets::call(tool, args),
+            Self::Tickets => tickets::call(tool, args).await,
             Self::Memory => memory::call(tool, args),
             Self::Radar => radar::call(tool, args).await,
             Self::Deepseek => deepseek::call(tool, args).await,

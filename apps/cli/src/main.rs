@@ -27,6 +27,7 @@ use phx_base::{bspwm, paths, shell};
 use phx_domain::state::Block;
 use phx_engine::settings::Place;
 use phx_engine::wire::{Ask, Patch};
+use phx_pages::python::Part;
 use state::State;
 use std::io::IsTerminal;
 use std::path::PathBuf;
@@ -36,11 +37,13 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 const USAGE: &str = "usage: phx [folder] [--focus [--tui]]
        phx bench [--models sonnet,deepseek-flash,ollama:qwen3:4b] [--reps 5] [--tasks id,id]
+       phx setup books|voice
 
   folder    opens it in a tab (the current one when there is none)
   --focus   phx-desktop in focus mode (bspwm only): usable only while it is the one window, in fullscreen
   --tui     with --focus, stays in the terminal
   bench     runs the fixed tasks of /learning on these models: it uses the plan, and DeepSeek is paid
+  setup     installs the search in the books, or the voice of phx-desktop (Python 3.11 or later, large models)
 
 F1 inside phx shows the shortcuts.";
 
@@ -78,27 +81,39 @@ fn main() -> ExitCode {
         // The models' programs start phx's tools this way.
         [mcp, name] if mcp == "mcp" => return phx_engine::mcp::main(name),
         [bench, options @ ..] if bench == "bench" => return measure(options),
+        [setup, part] if setup == "setup" => return install(part),
         [version] if version == "--version" || version == "-V" => {
             println!("phx {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
         _ => {}
     }
-    match read_args(&args).and_then(start) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(why) => {
-            eprintln!("phx: {why:#}");
-            ExitCode::FAILURE
+    finish(read_args(&args).and_then(start))
+}
+
+/// The optional parts written in Python.
+fn install(part: &str) -> ExitCode {
+    let part = match part {
+        "books" => Part::Knowledge,
+        "voice" => Part::Voice,
+        _ => {
+            eprintln!("phx: setup takes books or voice");
+            return ExitCode::FAILURE;
         }
-    }
+    };
+    finish(phx_pages::setup::run(part))
 }
 
 /// The fixed tasks of the learning panel, on the models that are asked.
 fn measure(options: &[String]) -> ExitCode {
     let run =
         async { learning::bench::run(&learning::bench::Options::read(options)?, |line| println!("{line}")).await };
-    match tokio::runtime::Runtime::new().map_err(Into::into).and_then(|r| r.block_on(run)) {
-        Ok(_) => ExitCode::SUCCESS,
+    finish(tokio::runtime::Runtime::new().map_err(Into::into).and_then(|r| r.block_on(run)).map(drop))
+}
+
+fn finish(done: Result<()>) -> ExitCode {
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
             eprintln!("phx: {why:#}");
             ExitCode::FAILURE

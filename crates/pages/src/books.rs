@@ -115,7 +115,7 @@ pub async fn stage(data: Vec<u8>, name: &str) -> Result<Staged, Problem> {
         return Err("Esse arquivo não é um PDF.".into());
     }
     if !Part::Knowledge.installed() {
-        return Err("A biblioteca não está instalada: veja \"Books\" no README do phx.".into());
+        return Err("A biblioteca não está instalada: rode `phx setup books` no terminal.".into());
     }
     let folder = library::folder();
     let hash = Sha256::digest(&data);

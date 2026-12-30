@@ -44,7 +44,7 @@ static WORKER: Mutex<Option<Worker>> = Mutex::const_new(None);
 
 fn start() -> Result<Worker, Problem> {
     if !Part::Voice.installed() {
-        return Err("A voz não está instalada: veja \"Voice\" no README do phx.".into());
+        return Err("A voz não está instalada: rode `phx setup voice` no terminal.".into());
     }
     let mut command = shell::command(Part::Voice.python());
     command.args(["-I", "-c", SCRIPT]);

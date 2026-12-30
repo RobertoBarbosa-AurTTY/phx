@@ -3529,6 +3529,7 @@ dependencies = [
 name = "phx-pages"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "chrono",
  "phx-base",
  "phx-domain",

@@ -493,7 +493,7 @@ fn table(o: &Learning, cols: usize, rows: usize, t: &Theme) -> Vec<Row> {
 fn map(o: &Learning, cols: usize, rows: usize, t: &Theme) -> Vec<Row> {
     let books = o.books();
     if books.is_empty() {
-        let lines = [ink("Nenhum livro indexado.", t.dim), ink("veja \"Books\" no README", t.accent).bold()];
+        let lines = [ink("Nenhum livro indexado.", t.dim), ink("phx setup books", t.accent).bold()];
         return centred(lines, cols, rows);
     }
     struct Spot {

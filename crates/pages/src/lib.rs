@@ -11,6 +11,7 @@ pub mod knowledge_map;
 pub mod library;
 pub mod memory_map;
 pub mod python;
+pub mod setup;
 pub mod voice;
 
 /// What went wrong, as the user reads it.

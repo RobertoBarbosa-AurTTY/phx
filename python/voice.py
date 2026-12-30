@@ -4,7 +4,7 @@ A worker that stays up so the models load once. One JSON per line:
   in:  {"id": 1, "op": "warm"} | {"id": 2, "op": "stt", "audio": <base64 WAV, 16 kHz mono 16-bit>} | {"id": 3, "op": "tts", "text": "..."}
   out: {"id": 1} | {"id": 2, "text": "..."} | {"id": 3, "audio": <base64 WAV>} | {"id": n, "error": "..."}
 
-  phx_voice.py --download   fetches the models (voice-setup.sh)
+  phx_voice.py --download   fetches the models (phx setup voice)
 """
 import base64
 import io
