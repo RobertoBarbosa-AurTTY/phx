@@ -43,6 +43,7 @@ pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         speak,
         update,
         audit,
+        attack,
     ]
 }
 
@@ -55,6 +56,64 @@ async fn audit(folder: String, events: Channel<phx_security::Event>) -> Answer<(
     phx_security::run_audit(&dir, |e| {
         let _ = events.send(e);
     })
+    .await;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct IdentityIn {
+    name: String,
+    /// One header line as the user wrote it, e.g. "Cookie: session=…".
+    header: String,
+}
+
+/// Layer 2 of the security audit: the live attacker against a RUNNING target, streamed event by event. The
+/// scope is locked by the network in the engine — loopback runs everything; any other host needs
+/// `authorized`, and a write/rce attack needs `destructive` on top. The window cannot get around it.
+#[tauri::command]
+async fn attack(
+    url: String,
+    authorized: bool,
+    destructive: bool,
+    identities: Vec<IdentityIn>,
+    events: Channel<phx_security::AttackEvent>,
+) -> Answer<()> {
+    let raw = url.trim();
+    let with_scheme = if raw.starts_with("http://") || raw.starts_with("https://") {
+        raw.to_string()
+    } else {
+        format!("http://{raw}")
+    };
+    let parsed =
+        phx_security::attack::parse_url(&with_scheme).map_err(|e| format!("This is not a valid target: {e}."))?;
+    let external = phx_security::mode_of(&parsed.origin) == phx_security::Mode::Prod;
+    let identities = identities
+        .into_iter()
+        .filter_map(|i| {
+            let (k, v) = i.header.split_once(':')?;
+            Some(phx_security::attack::Identity {
+                name: i.name,
+                headers: std::collections::HashMap::from([(k.trim().to_string(), v.trim().to_string())]),
+            })
+        })
+        .collect();
+    let target = phx_security::Target {
+        base: parsed.origin.clone(),
+        url: parsed.full,
+        scope: phx_security::Scope { targets: if external { vec![parsed.host_port] } else { vec![] }, authorized },
+        destructive,
+        identities,
+    };
+    let send = phx_security::attack::raw_sender(target.clone(), std::time::Duration::from_secs(15));
+    phx_security::run_attack(
+        &target,
+        &send,
+        |e| {
+            let _ = events.send(e);
+        },
+        3,
+        None,
+    )
     .await;
     Ok(())
 }

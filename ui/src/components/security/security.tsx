@@ -6,22 +6,40 @@ import { push } from "@/lib/router";
 import { CopyButton, Prose } from "../chat/markdown";
 import { PageFrame } from "../page-frame";
 import { useEngine } from "../use-engine";
+import { AttackView } from "./attack";
+
+const MODES = [
+  { id: "audit", label: "Audit", badge: "read-only · layer 1", tone: "green" },
+  { id: "attack", label: "Attack", badge: "live target · layer 2", tone: "red" },
+] as const;
+type SecMode = (typeof MODES)[number]["id"];
 
 /**
- * The security tab. Layer 1 (Audit) reads the code of a folder with three tools and, at the end, groups the findings
- * into a report sorted by what to do first. Layer 2 (the live attacker) runs from the CLI; it is not in the window.
+ * The security tab has two modes: Audit (layer 1) reads the code of a folder; Attack (layer 2) sends real requests to
+ * a running target and tries to break in. The toggle picks which; each is its own panel.
  */
 export function SecurityPage() {
+  const [mode, setMode] = useState<SecMode>("audit");
+  const m = MODES.find((x) => x.id === mode)!;
   return (
     <PageFrame
       current="/security"
       tools={
-        <span className="flex items-center gap-1.5 rounded-full border border-green/40 bg-green/10 px-3 py-1 text-xs text-green">
-          <span aria-hidden>●</span> read-only · layer 1
-        </span>
+        <div className="flex items-center gap-2">
+          <div className="flex rounded-full border border-line bg-panel p-0.5 text-xs">
+            {MODES.map((x) => (
+              <button key={x.id} onClick={() => setMode(x.id)} aria-pressed={mode === x.id} className={`rounded-full px-3 py-1 ${mode === x.id ? "bg-accent font-bold text-bg" : "text-dim hover:text-text"}`}>
+                {x.label}
+              </button>
+            ))}
+          </div>
+          <span className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs ${m.tone === "green" ? "border-green/40 bg-green/10 text-green" : "border-red/40 bg-red/10 text-red"}`}>
+            <span aria-hidden>●</span> {m.badge}
+          </span>
+        </div>
       }
     >
-      <AuditView />
+      {mode === "audit" ? <AuditView /> : <AttackView />}
     </PageFrame>
   );
 }

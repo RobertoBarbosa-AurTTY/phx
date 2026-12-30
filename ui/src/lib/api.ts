@@ -4,6 +4,7 @@ import type { Agent } from "./agents";
 import type { FileName, Files } from "./architecture";
 import type { Job, Staged } from "./books";
 import type { Conversation } from "./conversations";
+import type { AttackEvent } from "./attack";
 import type { AuditEvent } from "./audit";
 import type { Ask, Patch } from "./engine";
 import type { ContextMapData, Graph, MemoryMapData } from "./graph";
@@ -86,4 +87,17 @@ export function audit(folder: string, onEvent: (event: AuditEvent) => void) {
   const events = new Channel<AuditEvent>();
   events.onmessage = onEvent;
   return invoke<void>("audit", { folder, events });
+}
+
+export interface AttackArgs {
+  url: string;
+  authorized: boolean;
+  destructive: boolean;
+  identities: { name: string; header: string }[];
+}
+/** Streams the live attack of a running target, event by event, until it resolves. */
+export function attack(args: AttackArgs, onEvent: (event: AttackEvent) => void) {
+  const events = new Channel<AttackEvent>();
+  events.onmessage = onEvent;
+  return invoke<void>("attack", { ...args, events });
 }
