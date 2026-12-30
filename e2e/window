@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Opens phx-desktop on a screen of its own, with a home of its own and the stand-in for `claude`, to drive it and take
-# pictures. Sourced by the scripts beside it. Needs Xvfb, xdotool and ImageMagick.
+# pictures. Sourced by the scripts beside it. Needs Xvfb, xdotool, ImageMagick and xprop.
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 app="${PHX_DESKTOP:-$repo/target/debug/phx-desktop}"

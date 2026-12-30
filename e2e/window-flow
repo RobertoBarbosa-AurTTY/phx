@@ -7,6 +7,11 @@ shots="${PHX_SHOTS:-$home}"
 start
 input() { click 640 712; }
 
+step "a window that tiles"
+# A minimum of 0 by 0 makes bspwm take it for a window of a fixed size.
+hints="$(xprop -id "$window" WM_NORMAL_HINTS)"
+grep -q "minimum size: 480 by 360" <<<"$hints" || { echo "$hints"; exit 1; }
+
 step "a message and its answer"
 input
 say "hello there"

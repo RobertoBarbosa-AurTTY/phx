@@ -48,6 +48,8 @@ pub fn open(app: &AppHandle, engine: Handle, focus: bool) -> tauri::Result<()> {
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html".into()))
         .title("Phoenix")
         .inner_size(1280.0, 820.0)
+        // Without one GTK says 0×0, which bspwm takes for a window of a fixed size and lets float. Small, to fit a tile.
+        .min_inner_size(480.0, 360.0)
         // Opens filling the screen; the 1280×820 is the size it keeps once un-maximized.
         .maximized(true)
         // Windows: the top bar of the page has the buttons (`window-buttons.tsx`).

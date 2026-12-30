@@ -43,7 +43,7 @@ if has tmux python3; then
   part terminal e2e/terminal-flow
   part panels e2e/terminal-panels
 else missing+=("the terminal end to end (tmux, python3)"); fi
-if has Xvfb xdotool import; then part window e2e/window-flow; else missing+=("the window end to end (Xvfb, xdotool, ImageMagick)"); fi
+if has Xvfb xdotool import xprop; then part window e2e/window-flow; else missing+=("the window end to end (Xvfb, xdotool, ImageMagick, xprop)"); fi
 python="${XDG_DATA_HOME:-$HOME/.local/share}/phoenix-a/knowledge-venv/bin/python"
 [ -x "$python" ] || python=python3
 if "$python" -c 'import numpy' 2>/dev/null; then
