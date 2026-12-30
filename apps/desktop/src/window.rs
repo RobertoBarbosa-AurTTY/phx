@@ -49,6 +49,8 @@ pub fn open(app: &AppHandle, engine: Handle, focus: bool) -> tauri::Result<()> {
         .inner_size(1280.0, 820.0)
         // Opens filling the screen; the 1280×820 is the size it keeps once un-maximized.
         .maximized(true)
+        // Windows: the top bar of the page has the buttons (`window-buttons.tsx`).
+        .decorations(!cfg!(windows))
         .background_color(BACKGROUND)
         // The page takes the files dropped on it (a PDF for the library).
         .disable_drag_drop_handler()

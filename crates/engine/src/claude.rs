@@ -53,12 +53,16 @@ pub struct Options {
     pub radar: bool,
     /// The orchestrator's helpers.
     pub deepseek: bool,
+    /// The graph of the code, in a project that has one.
+    pub codegraph: bool,
     /// A work project: its code does not go out.
     pub no_code_delegation: bool,
     /// The server of the books, when it is installed.
     pub library: Option<Value>,
-    /// May start agents, with phx's roles and limit.
+    /// May start agents, with phx's limit.
     pub agents: bool,
+    /// Those of the team.
+    pub team: Option<Value>,
 }
 
 fn arguments(o: &Options) -> Vec<String> {
@@ -95,8 +99,8 @@ fn arguments(o: &Options) -> Vec<String> {
     // The start of every request stays the same, so the provider's cache can serve it: what is of this computer goes in the
     // first message, and the system prompt is recorded once.
     add("--system-prompt-snapshot", "on");
-    if o.agents && !o.chat {
-        add("--agents", &team::team_agents().to_string());
+    if let Some(team) = o.team.as_ref().filter(|_| o.agents && !o.chat) {
+        add("--agents", &team.to_string());
     }
     args.push("--exclude-dynamic-system-prompt-sections".into());
     // One flag each: a second one would replace the first.
@@ -108,6 +112,7 @@ fn arguments(o: &Options) -> Vec<String> {
         (mcp::Server::Memory, o.memory),
         (mcp::Server::Radar, o.radar),
         (mcp::Server::Deepseek, o.deepseek),
+        (mcp::Server::Codegraph, o.codegraph),
     ] {
         if on {
             servers.insert(server.name().into(), server.config(&o.cwd));
@@ -157,6 +162,7 @@ fn message(order: ToSession) -> Option<Value> {
         }
         ToSession::Cancel { uuid } => control(json!({"subtype": "cancel_async_message", "message_uuid": uuid})),
         ToSession::Interrupt => control(json!({"subtype": "interrupt"})),
+        ToSession::StopAgent { id } => control(json!({"subtype": "stop_task", "task_id": id})),
         ToSession::Respond { request_id, decision } => {
             let decision = match decision {
                 Decision::Allow { input } => json!({"behavior": "allow", "updatedInput": input}),
@@ -245,6 +251,7 @@ mod tests {
             memory: true,
             radar: true,
             deepseek: true,
+            codegraph: true,
             no_code_delegation: true,
             library: Some(json!({"command": "python"})),
             ..Options::default()
@@ -256,7 +263,7 @@ mod tests {
         assert!(args.contains(&"--fork-session".into()) && !args.contains(&"--effort".into()));
         let servers: Value = serde_json::from_str(after(&args, "--mcp-config")[0]).unwrap();
         let names: Vec<_> = servers["mcpServers"].as_object().unwrap().keys().collect();
-        assert_eq!(names, ["tickets", "memory", "radar", "deepseek", "library"]);
+        assert_eq!(names, ["tickets", "memory", "radar", "deepseek", "codegraph", "library"]);
         assert_eq!(servers["mcpServers"]["tickets"]["env"]["CTUI_PROJECT"], "shop");
         let allowed = after(&args, "--allowedTools");
         // What spends, sends code out or changes files always asks.
@@ -269,14 +276,17 @@ mod tests {
 
     #[test]
     fn a_plain_session_brings_no_servers() {
-        let args = arguments(&Options { agents: true, chat: true, ..Options::default() });
+        let args = arguments(&Options { agents: true, team: Some(json!({})), chat: true, ..Options::default() });
         assert!(
             !["--mcp-config", "--allowedTools", "--disallowedTools", "--agents"]
                 .iter()
                 .any(|f| args.contains(&f.to_string()))
         );
         assert_eq!(after(&args, "--tools"), [""]);
-        assert!(arguments(&Options { agents: true, ..Options::default() }).contains(&"--agents".into()));
+        assert!(
+            arguments(&Options { agents: true, team: Some(json!({})), ..Options::default() })
+                .contains(&"--agents".into())
+        );
     }
 
     #[test]

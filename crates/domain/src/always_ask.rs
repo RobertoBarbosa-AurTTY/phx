@@ -180,7 +180,10 @@ fn mcp_danger(name: &str) -> Option<Danger> {
         "mcp__deepseek__apply_delegation" => return Some(Deletes),
         _ => {}
     }
-    if ["deepseek", "tickets", "library", "radar", "memory"].iter().any(|s| name.starts_with(&format!("mcp__{s}__"))) {
+    if ["deepseek", "tickets", "library", "radar", "memory", "codegraph"]
+        .iter()
+        .any(|s| name.starts_with(&format!("mcp__{s}__")))
+    {
         return None;
     }
     let mut spaced = String::new();
@@ -409,6 +412,7 @@ mod tests {
             ("mcp__deepseek__delegate_code", Some(Paid)),
             ("mcp__deepseek__apply_delegation", Some(Deletes)),
             ("mcp__radar__radar_search", None),
+            ("mcp__codegraph__codegraph_impact", None),
             ("mcp__library__search_library", None),
             ("mcp__neon__run_sql", Some(Database)),
             ("mcp__github__merge_pull_request", Some(Git)),

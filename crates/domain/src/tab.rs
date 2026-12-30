@@ -280,7 +280,7 @@ impl Tab {
 
     pub fn apply(&mut self, event: SessionEvent, mut gathered: Gathered) {
         match event {
-            SessionEvent::Init { session_id, model, mcp, commands } => {
+            SessionEvent::Init { session_id, model, mcp, commands, .. } => {
                 self.session_id = Some(session_id);
                 // A turn starts, also one the program starts by itself (a message taken in late, an agent that ended).
                 self.busy = true;
@@ -476,20 +476,23 @@ impl Tab {
             "TodoWrite" => {
                 let Some(todos) = input.get("todos").and_then(Value::as_array) else { return };
                 let content = |t: &Value| t["content"].as_str().unwrap_or_default().to_string();
-                let task =
-                    |t| Task { id: None, content: content(t), status: status(t.get("status")).unwrap_or_default() };
+                let task = |t| Task {
+                    content: content(t),
+                    status: status(t.get("status")).unwrap_or_default(),
+                    ..Task::default()
+                };
                 self.tasks = todos.iter().map(task).collect();
             }
             "TaskCreate" => {
                 let Some(subject) = str_of("subject") else { return };
-                self.tasks.push(Task { id: None, content: subject.into(), status: TaskStatus::Pending });
+                self.tasks.push(Task { content: subject.into(), ..Task::default() });
             }
             "TaskUpdate" => {
-                let id = match input.get("taskId") {
-                    Some(Value::String(s)) => s.clone(),
-                    Some(other) => other.to_string(),
-                    None => return,
+                let number = |v: &Value| v.as_str().map_or_else(|| v.to_string(), Into::into);
+                let numbers = |key: &str| -> Vec<String> {
+                    input.get(key).and_then(Value::as_array).into_iter().flatten().map(number).collect()
                 };
+                let Some(id) = input.get("taskId").map(number) else { return };
                 let mine = |t: &Task| t.id.as_deref() == Some(&id);
                 if str_of("status") == Some("deleted") {
                     self.tasks.retain(|t| !mine(t));
@@ -498,6 +501,18 @@ impl Tab {
                     t.status = status(input.get("status")).unwrap_or(t.status);
                     if let Some(subject) = str_of("subject") {
                         t.content = subject.into();
+                    }
+                    if let Some(owner) = str_of("owner") {
+                        t.owner = Some(owner.into()).filter(|o: &String| !o.is_empty());
+                    }
+                }
+                // Said from either side: what it waits for, or what waits for it.
+                let waits = numbers("addBlockedBy").into_iter().map(|n| (id.clone(), n));
+                let held = numbers("addBlocks").into_iter().map(|n| (n, id.clone()));
+                for (task, need) in waits.chain(held) {
+                    let task = self.tasks.iter_mut().find(|t| t.id.as_ref() == Some(&task));
+                    if let Some(t) = task.filter(|t| !t.needs.contains(&need)) {
+                        t.needs.push(need);
                     }
                 }
             }
@@ -572,7 +587,13 @@ pub(crate) mod tests {
         SessionEvent::ToolResult { id: id.into(), text: text.into(), is_error }
     }
     fn init(model: &str) -> SessionEvent {
-        SessionEvent::Init { session_id: "s1".into(), model: model.into(), mcp: vec![], commands: vec![] }
+        SessionEvent::Init {
+            session_id: "s1".into(),
+            model: model.into(),
+            mcp: vec![],
+            commands: vec![],
+            agents: vec![],
+        }
     }
     pub(crate) fn done(error: Option<&str>) -> SessionEvent {
         SessionEvent::Result {
@@ -795,6 +816,26 @@ pub(crate) mod tests {
             [(one.clone(), TaskStatus::Completed), (two, TaskStatus::Pending)]
         );
         assert_eq!(made(json!({"taskId": 2, "status": "deleted"})), [(one, TaskStatus::Pending)]);
+    }
+
+    #[test]
+    fn a_task_is_told_what_it_waits_for_from_either_side() {
+        let new = |id, subject: &str| call(id, "TaskCreate", json!({"subject": subject}));
+        let t = after([
+            new("1", "one"),
+            result("1", "Task #1 created", false),
+            new("2", "two"),
+            result("2", "Task #2 created", false),
+            new("3", "three"),
+            result("3", "Task #3 created", false),
+            call("4", "TaskUpdate", json!({"taskId": "3", "addBlockedBy": ["1", "1"], "owner": "tester"})),
+            call("5", "TaskUpdate", json!({"taskId": 2, "addBlocks": [3]})),
+        ]);
+        assert_eq!(
+            (&t.tasks[2].needs, t.tasks[2].owner.as_deref()),
+            (&vec!["1".to_string(), "2".into()], Some("tester"))
+        );
+        assert!(t.tasks[..2].iter().all(|t| t.needs.is_empty()));
     }
 
     #[test]

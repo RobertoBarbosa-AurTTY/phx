@@ -1,10 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import * as api from "@/lib/api";
 import { type AttackEvent, type AttackFinding, type Exchange, IMPACT_LABEL, modeOf, VERDICT_COLOR, VERDICT_LABEL, VERDICT_ORDER } from "@/lib/attack";
 import { SEVERITY_ORDER, SEV_COLOR, SEV_LABEL } from "@/lib/audit";
 import { DRAFT } from "@/lib/draft";
 import { push } from "@/lib/router";
 import { CopyButton } from "../chat/markdown";
+import { ATTACK, type AttackSeed, type BenchSeed } from "./bench";
 
 const MAIN = "h-10 rounded-lg bg-accent px-5 font-bold whitespace-nowrap text-bg disabled:opacity-40";
 const TOOL = "flex h-10 items-center gap-2 rounded-lg border px-3 text-[13px] whitespace-nowrap";
@@ -26,10 +27,7 @@ const shortReason = (reading: string) => (/no endpoint with a parameter/i.test(r
  * Loopback is your own copy (every attack); any other host is a real target and needs the owner's written
  * authorization. Each result keeps the exact request and response as proof. "blocked" ≠ safe.
  */
-export function AttackView() {
-  const [url, setUrl] = useState("http://127.0.0.1:3000");
-  const [authorized, setAuthorized] = useState(false);
-  const [destructive, setDestructive] = useState(false);
+export function AttackView({ url, runToken, embedded, onBench }: { url: string; runToken: number; embedded?: boolean; onBench: (seed: BenchSeed) => void }) {
   const [identities, setIdentities] = useState<{ name: string; header: string }[]>([]);
   const [sessions, setSessions] = useState(false);
   const [events, setEvents] = useState<AttackEvent[]>([]);
@@ -46,6 +44,26 @@ export function AttackView() {
   const chosen = findings.find((f) => key(f) === picked);
   const target = events.flatMap((e) => (e.t === "target" ? [e] : []))[0];
 
+  // Leave the findings with a kept request for the bench's side column, so a result can be reopened and poked by hand.
+  useEffect(() => {
+    if (running) return;
+    const base = target?.base ?? url;
+    const seeds: AttackSeed[] = findings.flatMap((f) => {
+      const first = f.proof[0];
+      return first ? [{ title: name(f), verdict: f.verdict, method: first.method, path: first.path, request: rawFromProof(first), base }] : [];
+    });
+    try {
+      sessionStorage.setItem(ATTACK, JSON.stringify(seeds.slice(0, 12)));
+    } catch {
+      /* the bench just shows no history */
+    }
+  }, [findings, running, target, url]);
+
+  // The project bar runs the whole review at once; the attack fires when that shared button is pressed.
+  useEffect(() => {
+    if (runToken > 0 && mode === "local" && !running) void run();
+  }, [runToken]);
+
   async function run() {
     setEvents([]);
     setPicked(undefined);
@@ -55,7 +73,7 @@ export function AttackView() {
     const seen: AttackEvent[] = [];
     try {
       const logged = identities.filter((i) => i.header.includes(":"));
-      await api.attack({ url, authorized, destructive, identities: logged }, (e) => {
+      await api.attack({ url, authorized: true, destructive: false, identities: logged }, (e) => {
         // The first thing that got in opens by itself; it never takes the place of what is already open.
         if (e.t === "finding" && e.finding.verdict === "vulnerable") setPicked((now) => now ?? key(e.finding));
         seen.push(e);
@@ -70,33 +88,14 @@ export function AttackView() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      {/* Target + authorization */}
-      <div className="flex flex-wrap items-center gap-2.5 border-b border-line bg-panel px-6 py-3.5">
-        <span className={LABEL}>Target</span>
-        <div className="flex h-10 min-w-72 flex-1 items-center gap-2 rounded-lg border border-line bg-bg pr-2 pl-3 focus-within:border-accent">
-          <input value={url} onChange={(e) => setUrl(e.target.value)} aria-label="Running target (URL)" spellCheck={false} placeholder="http://127.0.0.1:3000" className="min-w-0 flex-1 bg-transparent font-mono text-sm text-white outline-none placeholder:text-dim" />
-          {mode && (
-            <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] ${mode === "local" ? "border-green/40 bg-green/10 text-green" : "border-red/40 bg-red/10 text-red"}`}>
-              <span aria-hidden>●</span> {mode === "local" ? "local — your own copy" : "prod — a real target"}
-            </span>
-          )}
-        </div>
-        {mode === "prod" && (
-          <>
-            <label className={`${TOOL} cursor-pointer ${authorized ? "border-green/40" : "border-red/50 text-red"}`}>
-              <input type="checkbox" checked={authorized} onChange={(e) => setAuthorized(e.target.checked)} />I have the owner&apos;s written authorization
-            </label>
-            <label title="Allow attacks that write or run code (destructive)." className={`${TOOL} ${authorized ? "cursor-pointer" : "cursor-not-allowed opacity-40"} ${destructive ? "border-yellow/50 text-yellow" : "border-line"}`}>
-              <input type="checkbox" checked={destructive} disabled={!authorized} onChange={(e) => setDestructive(e.target.checked)} />Destructive attacks
-            </label>
-          </>
-        )}
+    <div className={embedded ? "flex flex-col" : "flex min-h-0 flex-1 flex-col"}>
+      {/* Attack the running API · sessions for access tests */}
+      <div className="flex flex-wrap items-center gap-2.5 border-b border-line bg-panel px-6 py-3">
+        <span className={LABEL}>Attack · the running API</span>
+        {running && <span className="text-xs text-accent">attacking…</span>}
+        <span className="flex-1" />
         <button onClick={() => setSessions((o) => !o)} aria-expanded={sessions} className={`${TOOL} border-line hover:bg-selected`}>
           Sessions <span className={`${PILL} text-dim`}>{identities.length}</span>
-        </button>
-        <button onClick={run} disabled={running || !mode || (mode === "prod" && !authorized)} className={MAIN}>
-          {running ? "Attacking…" : events.length ? "▶ Run attack again" : "▶ Run attack"}
         </button>
       </div>
 
@@ -129,18 +128,17 @@ export function AttackView() {
       {events.length || running ? (
         <>
           <Summary events={events} findings={findings} held={held.length} running={running} incomplete={!!problem} />
-          <div className="flex min-h-0 flex-1 gap-4 px-6 py-5">
+          <div className={embedded ? "flex h-[34rem] gap-4 px-6 py-5" : "flex min-h-0 flex-1 gap-4 px-6 py-5"}>
             <Results findings={findings} held={held} picked={picked} onPick={setPicked} />
-            {chosen && <AttackDetail finding={chosen} base={target?.base ?? url} />}
+            {chosen && <AttackDetail finding={chosen} base={target?.base ?? url} onBench={onBench} />}
           </div>
         </>
       ) : (
         !problem && (
-          <div className="mx-auto mt-12 max-w-xl px-6 text-center text-sm leading-relaxed text-dim">
-            <p>Point at a running target and press Run attack. The attacker tries to break in and the proof shows up as it goes.</p>
-            <p className="mt-2 text-xs">It spiders the site from here and attacks every parameter it finds. A URL with its own parameters (…/search?q=) is tested too.</p>
+          <div className="mx-auto mt-10 max-w-xl px-6 text-center text-sm leading-relaxed text-dim">
+            <p>Press Run review above: the attacker spiders the local API from here and attacks every parameter it finds; the proof shows up as it goes.</p>
             <p className="mt-5 rounded-lg border border-yellow/30 bg-yellow/5 p-3 text-left text-xs text-yellow">
-              It sends real requests to the target. Loopback is your own copy. A real host needs the owner&apos;s written authorization. &quot;blocked&quot; means the attack was tried and refused — not that the target is safe.
+              It sends real requests to your local copy. &quot;blocked&quot; means the attack was tried and refused — not that the code is safe.
             </p>
           </div>
         )
@@ -312,7 +310,16 @@ function question(f: AttackFinding, base: string): string {
 }
 
 /** One result: what the attack tries, the engine's reading (marked as interpretation), and the proof. */
-function AttackDetail({ finding, base }: { finding: AttackFinding; base: string }) {
+/** A request from the proof, as editable raw text for the bench — without the session header, which the bench re-adds by account. */
+function rawFromProof(ex: Exchange): string {
+  const head = `${ex.method} ${ex.path} HTTP/1.1`;
+  const headers = Object.entries(ex.reqHeaders)
+    .filter(([k]) => !/^(authorization|cookie|x-api-key|x-auth-token)$/i.test(k))
+    .map(([k, v]) => `${k}: ${v}`);
+  return [head, ...headers].join("\n") + (ex.reqBody ? `\n\n${ex.reqBody}` : "");
+}
+
+function AttackDetail({ finding, base, onBench }: { finding: AttackFinding; base: string; onBench: (seed: BenchSeed) => void }) {
   const gaps = headerGaps(finding);
   return (
     <aside aria-label="Finding" className="w-[41rem] max-w-[48%] shrink-0 overflow-auto rounded-xl border border-line bg-panel px-6 py-5 text-sm leading-relaxed">
@@ -357,8 +364,8 @@ function AttackDetail({ finding, base }: { finding: AttackFinding; base: string 
         {!finding.proof.length && <p className="text-xs text-dim">No request was kept for this one.</p>}
       </div>
 
-      {finding.verdict === "vulnerable" && (
-        <div className="mt-6 flex flex-wrap items-center gap-3">
+      <div className="mt-6 flex flex-wrap items-center gap-3">
+        {finding.verdict === "vulnerable" && (
           <button
             onClick={() => {
               sessionStorage.setItem(DRAFT, question(finding, base));
@@ -368,9 +375,14 @@ function AttackDetail({ finding, base }: { finding: AttackFinding; base: string 
           >
             Fix it in the chat
           </button>
-          <span className="text-xs text-dim">Writes the question; you send it.</span>
-        </div>
-      )}
+        )}
+        {finding.proof[0] && (
+          <button onClick={() => onBench({ base, request: rawFromProof(finding.proof[0]!) })} className={finding.verdict === "vulnerable" ? "flex h-10 items-center rounded-lg border border-line px-4 font-bold whitespace-nowrap hover:bg-selected" : MAIN}>
+            Repeat by hand
+          </button>
+        )}
+        <span className="text-xs text-dim">{finding.verdict === "vulnerable" ? "Fix writes the question; Repeat opens it in the bench." : "Opens this request in the bench to change and resend."}</span>
+      </div>
     </aside>
   );
 }

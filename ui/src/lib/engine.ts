@@ -86,6 +86,8 @@ export interface AppInfo {
   /** DeepClaude is sending work to DeepSeek now. */
   economy: boolean;
   models: { id: string; label: string; group: string; detail: string; unavailable?: string }[];
+  /** Grows at each thing an agent does. */
+  agentEvents: number;
   /** A newer version is out: the bar offers it. */
   update?: string;
 }
@@ -214,6 +216,8 @@ export type Ask =
   /** Lets a stopped queue go out. */
   | { do: "resume"; tab: string }
   | { do: "interrupt"; tab: string }
+  /** One agent, of any tab; the conversation goes on. */
+  | { do: "stopagent"; id: string }
   | { do: "permit"; tab: string; requestId: string; choice: "allow" | "always" | "deny"; edited?: string; answers?: Record<string, string> }
   | { do: "unqueue"; tab: string; index: number }
   /** One of phx's own click actions (ui/input/actions.ts); the engine lists the ones it takes. */

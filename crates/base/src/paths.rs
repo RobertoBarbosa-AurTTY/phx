@@ -85,7 +85,9 @@ pub fn resolve(base: &Path, path: &Path) -> PathBuf {
 
 /// `path` as seen from `cwd`; the whole path when it is outside.
 pub fn relative_to(cwd: &Path, path: &Path) -> String {
-    path.strip_prefix(cwd).unwrap_or(path).display().to_string()
+    let seen = path.strip_prefix(cwd).unwrap_or(path).display().to_string();
+    // One way of writing them for the page, the models and git, which take `/` on Windows too.
+    if cfg!(windows) { seen.replace('\\', "/") } else { seen }
 }
 
 /// The last part of a folder, which names its project.

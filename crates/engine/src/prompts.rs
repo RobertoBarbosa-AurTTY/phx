@@ -57,7 +57,9 @@ impl Scene<'_> {
             who,
             on(free, "Subagents are off on this model: do not call Agent or Task. Do the work in this session."),
             on(self.orchestrated, choices::ORCHESTRATOR_PROMPT),
-            (tab.mode == Mode::Agent && !free).then(team::team_prompt),
+            (tab.mode == Mode::Agent && !free)
+                .then(|| team::team_prompt(&team::load(), model::is_deepseek(tab.model_name())))
+                .flatten(),
             on(self.orchestrated && work::is_work(&tab.cwd), choices::WORK_PROMPT),
             on(library::mcp_server().is_some(), library::PROMPT),
             on(self.window, VIDEO),

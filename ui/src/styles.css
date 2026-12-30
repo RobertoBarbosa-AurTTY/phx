@@ -462,3 +462,8 @@ button {
   93% { translate: -4px 1px; text-shadow: 7px 0 var(--a), -7px 0 var(--b); }
   95% { translate: 3px -1px; }
 }
+
+/* The "not tested" cell of the coverage grid: a quiet diagonal hatch. */
+.coverage-hatch {
+  background-image: repeating-linear-gradient(-45deg, transparent, transparent 4px, color-mix(in srgb, var(--color-line) 70%, transparent) 4px, color-mix(in srgb, var(--color-line) 70%, transparent) 5px);
+}

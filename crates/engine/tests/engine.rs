@@ -348,3 +348,165 @@ fn an_unknown_command_goes_to_the_model_and_a_shell_one_runs_here() {
         assert!(config.contains("\"high\"") && config.contains("tabSessions"), "{config}");
     });
 }
+
+/// Kind, agent and status of what was written down.
+fn agent_lines(home: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(home.join(".local/state/phoenix-a/agentops.jsonl")).unwrap_or_default();
+    let word = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    let line = |l: &str| {
+        let e: Value = serde_json::from_str(l).unwrap();
+        [&e["kind"], &e["agent"], &e["status"]].map(word).join(" ").trim().to_string()
+    };
+    text.lines().map(line).collect()
+}
+
+#[test]
+fn what_agents_do_is_written_down_as_it_happens() {
+    sandboxed("what_agents_do_is_written_down_as_it_happens", |home| async move {
+        let mut s = Screen::open(Place::Window, &home.join("work"));
+        s.say("#team mail a@b.com").await;
+        s.until("the first to end", |s| s.now["app"]["agentEvents"] == 10 && !s.busy()).await;
+        let first = [
+            "registered developer",
+            "registered Explore",
+            "run",
+            "started reader",
+            "action reader",
+            "started tester",
+            "action tester",
+            "ended reader ok",
+            "ended  ok",
+            "used",
+        ];
+        assert_eq!(agent_lines(&home), first);
+        assert_eq!(s.now["app"]["agentEvents"], first.len());
+        let seen = s.phx.agent_events().await;
+        assert_eq!((seen.current.len(), seen.current[0].live.clone()), (1, vec!["tester".to_string()]));
+        let run = serde_json::to_value(&seen.events[2]).unwrap();
+        assert!(run["title"] == "#team mail ‹EMAIL›" && run["project"] == "work", "{run}");
+        // The program does not say the model of an agent that is not of the team.
+        assert_eq!(serde_json::to_value(&seen.events[3]).unwrap()["model"], Value::Null);
+        let team: Vec<_> = seen.team.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(team, ["architect", "debugger", "developer", "researcher", "reviewer", "tester"]);
+        // Closing ends its program, and it with it.
+        s.phx.close().await;
+        assert_eq!(agent_lines(&home)[first.len()..], ["ended tester stopped"]);
+    });
+}
+
+#[test]
+fn work_for_deepseek_waits_for_the_user_before_it_runs() {
+    sandboxed("work_for_deepseek_waits_for_the_user_before_it_runs", |home| async move {
+        let mut s = Screen::open(Place::Window, &home.join("work"));
+        for (choice, end) in [("allow", "ok"), ("deny", "stopped")] {
+            let before = agent_lines(&home).len();
+            // The agents are written down once.
+            let new: &[&str] = if before == 0 { &["registered", "registered"] } else { &[] };
+            s.say("#hand").await;
+            s.until("the question", |s| s.now["tab"]["permission"].is_object()).await;
+            let kinds = |home: &Path| -> Vec<String> {
+                let lines = agent_lines(home).split_off(before);
+                lines.iter().map(|l| l.split(' ').next().unwrap().to_string()).collect()
+            };
+            assert_eq!(kinds(&home), [new, &["run", "started", "waiting"]].concat());
+            let id = s.now["tab"]["permission"]["requestId"].clone();
+            s.ask(json!({"do": "permit", "tab": s.tab(), "requestId": id, "choice": choice})).await;
+            s.rest().await;
+            let resumed: &[&str] = if choice == "allow" { &["resumed"] } else { &[] };
+            assert_eq!(
+                kinds(&home),
+                [new, &["run", "started", "waiting"], resumed, &["ended", "ended", "used"]].concat()
+            );
+            let lines = agent_lines(&home);
+            assert!(lines[lines.len() - 3].ends_with(end) && lines[lines.len() - 2] == "ended  ok", "{lines:?}");
+        }
+    });
+}
+
+#[test]
+fn an_agent_does_not_start_before_what_its_task_needs() {
+    sandboxed("an_agent_does_not_start_before_what_its_task_needs", |home| async move {
+        let mut s = Screen::open(Place::Window, &home.join("work"));
+        s.say("#plan").await;
+        // The first try never reaches the user.
+        s.until("the question", |s| s.now["tab"]["permission"].is_object()).await;
+        let events = serde_json::to_value(s.phx.agent_events().await.events).unwrap();
+        let of = |kind: &str| -> Vec<Value> {
+            events.as_array().unwrap().iter().filter(|e| e["kind"] == kind).cloned().collect()
+        };
+        let held = of("held");
+        assert_eq!((held.len(), &held[0]["task"]), (1, &json!("2")));
+        assert!(held[0]["why"].as_str().unwrap().contains("waits for #1 write it"), "{held:?}");
+        let tasks: Vec<_> =
+            of("task").iter().map(|t| format!("{} {} {}", t["task"], t["status"], t["needs"])).collect();
+        assert_eq!(
+            tasks,
+            [r#""1" "pending" []"#, r#""2" "pending" []"#, r#""2" "pending" ["1"]"#, r#""1" "completed" []"#]
+        );
+        let id = s.now["tab"]["permission"]["requestId"].clone();
+        s.ask(json!({"do": "permit", "tab": s.tab(), "requestId": id, "choice": "allow"})).await;
+        s.until("the end", |s| s.said("text", "first deny, then allow") && !s.busy()).await;
+    });
+}
+
+#[test]
+fn one_agent_is_stopped_and_the_conversation_goes_on() {
+    sandboxed("one_agent_is_stopped_and_the_conversation_goes_on", |home| async move {
+        let mut s = Screen::open(Place::Window, &home.join("work"));
+        s.say("#team").await;
+        s.until("the first to end", |s| s.now["app"]["agentEvents"] == 10 && !s.busy()).await;
+        assert!(s.try_ask(json!({"do": "stopagent", "id": "reader"})).await.is_err());
+        s.ask(json!({"do": "stopagent", "id": "tester"})).await;
+        s.until("its end", |s| s.now["app"]["agentEvents"].as_u64() > Some(10)).await;
+        assert_eq!(agent_lines(&home)[10], "ended tester stopped");
+        s.say("still there").await;
+        s.until("the answer", |s| s.said("text", "answer: still there")).await;
+        // The same program answered: stopping one did not end it.
+        let log = std::fs::read_to_string(home.join("fake.log")).unwrap();
+        assert_eq!(log.lines().filter(|l| l.contains("\"argv\"")).count(), 1);
+    });
+}
+
+#[test]
+fn a_new_file_is_a_new_agent_from_the_next_message() {
+    sandboxed("a_new_file_is_a_new_agent_from_the_next_message", |home| async move {
+        let mut s = Screen::open(Place::Window, &home.join("work"));
+        s.say("one").await;
+        s.until("the answer", |s| s.said("text", "answer: one") && !s.busy()).await;
+        let file = home.join(".config/phoenix-a/team/writer.md");
+        std::fs::write(file, "---\ndescription: writes\nmodel: haiku\n---\nWrite.").unwrap();
+        s.say("two").await;
+        s.until("the next answer", |s| s.said("text", "answer: two") && !s.busy()).await;
+        let log = std::fs::read_to_string(home.join("fake.log")).unwrap();
+        let started: Vec<Value> =
+            log.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["argv"].clone()).collect();
+        let teams: Vec<Value> = started
+            .iter()
+            .filter_map(Value::as_array)
+            .filter_map(|argv| argv.iter().skip_while(|a| *a != "--agents").nth(1))
+            .map(|a| serde_json::from_str(a.as_str().unwrap()).unwrap())
+            .collect();
+        assert_eq!(teams.len(), 2);
+        assert!(teams[0]["writer"].is_null() && teams[1]["writer"]["model"] == "haiku", "{teams:?}");
+        assert!(teams[1]["developer"].is_object() && teams[1]["debugger"].is_null());
+        s.say("#forever").await;
+        // Two agents, and the start, the end and the use of the two answers before.
+        s.until("its start", |s| s.busy() && s.now["app"]["agentEvents"] == 9).await;
+        s.ask(json!({"do": "interrupt", "tab": s.tab()})).await;
+        s.rest().await;
+        assert_eq!(agent_lines(&home).iter().rfind(|l| l.starts_with("ended")).unwrap(), "ended  stopped");
+        let draft = |id: Option<&str>, name: &str| {
+            let draft = json!({"id": id, "name": name, "description": "d", "model": "sonnet", "can": ["edit"], "minutes": 9, "enabled": false, "prompt": "p"});
+            serde_json::from_value(draft).unwrap()
+        };
+        let before = s.now["app"]["agentEvents"].as_u64().unwrap();
+        s.phx.save_role(draft(Some("writer"), "Writer")).await.unwrap();
+        s.phx.save_role(draft(None, "Second one")).await.unwrap();
+        assert!(s.phx.save_role(draft(None, "Second one")).await.is_err());
+        // The tabs read them again.
+        s.until("the change", |s| s.now["app"]["agentEvents"] == before + 2).await;
+        let team = serde_json::to_value(s.phx.agent_events().await.team).unwrap();
+        let of = |id: &str| team.as_array().unwrap().iter().find(|r| r["id"] == id).unwrap().clone();
+        assert_eq!((&of("writer")["name"], &of("second-one")["standing"]), (&json!("Writer"), &json!("off")));
+    });
+}

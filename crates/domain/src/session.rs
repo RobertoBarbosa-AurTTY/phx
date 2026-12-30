@@ -70,6 +70,8 @@ pub enum SessionEvent {
         model: String,
         mcp: Vec<McpServer>,
         commands: Vec<String>,
+        /// The agents it may start.
+        agents: Vec<String>,
     },
     Thinking,
     MessageStart {
@@ -123,6 +125,8 @@ pub enum SessionEvent {
         id: String,
         doing: String,
         actions: u64,
+        /// Spent so far; none when the program does not say.
+        tokens: Option<u64>,
     },
     AgentBackground {
         id: String,
@@ -131,6 +135,8 @@ pub enum SessionEvent {
         id: String,
         status: AgentEnd,
         report: Option<String>,
+        /// Its last context and all it wrote.
+        tokens: Option<u64>,
     },
     /// A message sent during a turn was taken in; `id` is the uuid it went with.
     Delivered {
@@ -189,6 +195,10 @@ pub enum ToSession {
         decision: Decision,
     },
     Interrupt,
+    /// One agent; the turn and the others go on.
+    StopAgent {
+        id: String,
+    },
     Stop,
 }
 

@@ -149,7 +149,7 @@ mod tests {
         read(&mut t, "r2", "HUGE ".repeat(20_000));
         run(&mut t, [delta("k", "The prefix is frozen.")]);
         ask(&mut t, "go ahead and test");
-        t.tasks.push(Task { id: None, content: "run the tests".into(), status: TaskStatus::Pending });
+        t.tasks.push(Task { content: "run the tests".into(), ..Task::default() });
         t
     }
 

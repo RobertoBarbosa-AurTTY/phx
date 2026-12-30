@@ -57,16 +57,21 @@ pub enum Event {
 }
 
 /// Why a target is not audited as given. The whole disk or a home folder would set gitleaks loose over everything
-/// unrelated and never finish: the audit is for a project's own folder.
+/// unrelated and never finish: the audit is for a project's own folder, or for one file of it.
 pub fn confine(dir: &Path) -> Result<(), String> {
+    if dir.is_file() {
+        return Ok(());
+    }
     if !dir.is_dir() {
-        return Err(format!("Not a folder: {}", dir.display()));
+        return Err(format!("Not a file or folder: {}", dir.display()));
     }
     let canonical = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
     if canonical.parent().is_none() {
         return Err("Refusing to audit the whole filesystem: point it at a project's folder.".into());
     }
-    if canonical == phx_base::paths::home() {
+    // Both sides resolved: on Windows a canonical path starts with `\\?\`, and the plain home never matched it.
+    let home = phx_base::paths::home();
+    if canonical == home.canonicalize().unwrap_or(home) {
         return Err("Refusing to audit the entire home folder: point it at a project inside it.".into());
     }
     Ok(())
@@ -180,16 +185,22 @@ fn quoted_out(text: &str) -> String {
     out
 }
 
-/// Runs every tool in turn against `dir`, reporting each step through `emit` as it happens. The caller decides what
-/// to do with the stream: print it live, collect it, render a report.
-pub async fn run_audit(dir: &Path, mut emit: impl FnMut(Event)) {
-    if let Err(reason) = confine(dir) {
+/// Runs every tool in turn against `target` (a folder, or one file: an endpoint, a job, a script), reporting each step
+/// through `emit` as it happens. The caller decides what to do with the stream: print it live, collect it, render a report.
+pub async fn run_audit(target: &Path, mut emit: impl FnMut(Event)) {
+    if let Err(reason) = confine(target) {
         emit(Event::Refused { reason });
         return;
     }
+    let one_file = target.is_file();
+    let dir = if one_file { target.parent().unwrap_or(target) } else { target };
     let (mut total, mut high, mut tools) = (0, 0, 0);
     let mut all: Vec<Finding> = vec![];
     for s in &SCANNERS {
+        // One file has no dependencies of its own: they belong to the project.
+        if one_file && s.id == ScannerId::Deps {
+            continue;
+        }
         let Some(bin) = which(s.bin) else {
             emit(Event::Missing {
                 scanner: s.id,
@@ -200,9 +211,9 @@ pub async fn run_audit(dir: &Path, mut emit: impl FnMut(Event)) {
             continue;
         };
         tools += 1;
-        let mut args = (s.args)(&dir.to_string_lossy());
-        // gitleaks needs a git repo; on a plain folder, scan the files as they are.
-        if s.id == ScannerId::Secrets && !dir.join(".git").exists() {
+        let mut args = (s.args)(&target.to_string_lossy());
+        // gitleaks needs a git repo; on a plain folder or one file, scan what is there as it is.
+        if s.id == ScannerId::Secrets && (one_file || !dir.join(".git").exists()) {
             args.push("--no-git".into());
         }
         // Some tools write their JSON to a file, not stdout: give them a temp path and read it back.
@@ -266,7 +277,7 @@ pub async fn run_audit(dir: &Path, mut emit: impl FnMut(Event)) {
         }
         emit(Event::Tool { scanner: s.id, ms, count: found.len(), note });
     }
-    emit(Event::Report { report: build_report(&dir.to_string_lossy(), all) });
+    emit(Event::Report { report: build_report(&target.to_string_lossy(), all) });
     emit(Event::Done { total, high, tools });
 }
 
@@ -282,13 +293,10 @@ async fn version_of(s: &Scanner, dir: &Path) -> String {
         .to_string()
 }
 
-/// The binary on PATH, or under ~/.local/bin where pipx and others put it.
+/// The binary on PATH, or under ~/.local/bin where pipx and others put it (`shell::path` has both).
 fn which(bin: &str) -> Option<PathBuf> {
-    let local = phx_base::paths::home().join(".local/bin").join(bin);
-    if local.is_file() {
-        return Some(local);
-    }
-    std::env::var_os("PATH")?.to_string_lossy().split(':').map(|d| Path::new(d).join(bin)).find(|p| p.is_file())
+    let file = format!("{bin}{}", std::env::consts::EXE_SUFFIX);
+    std::env::split_paths(shell::path()).map(|d| d.join(&file)).find(|p| p.is_file())
 }
 
 #[cfg(test)]
@@ -308,6 +316,21 @@ mod tests {
         let mut events = vec![];
         run_audit(&phx_base::paths::home(), |e| events.push(e)).await;
         assert!(matches!(events.as_slice(), [Event::Refused { .. }]));
+    }
+
+    #[test]
+    fn one_file_is_accepted_and_a_missing_one_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let job = dir.path().join("job.py");
+        std::fs::write(&job, "print(1)").unwrap();
+        assert!(confine(&job).is_ok());
+        assert!(confine(&dir.path().join("gone.py")).is_err());
+    }
+
+    #[test]
+    fn a_program_of_the_path_is_found_on_every_system() {
+        assert!(which("cargo").is_some());
+        assert!(which("no-such-scanner").is_none());
     }
 
     #[test]

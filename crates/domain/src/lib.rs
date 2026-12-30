@@ -1,4 +1,5 @@
 //! The rules of phx: what a conversation, a ticket, an agent, a flow and a memory are. No screen, no network, no model.
+pub mod agentops;
 pub mod agents;
 pub mod always_ask;
 pub mod aside;
@@ -16,6 +17,7 @@ pub mod roll;
 pub mod session;
 pub mod state;
 pub mod tab;
+pub mod tasks;
 pub mod team;
 pub mod test_runner;
 pub mod tickets;

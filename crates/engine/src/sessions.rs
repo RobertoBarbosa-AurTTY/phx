@@ -14,7 +14,7 @@ use phx_domain::reply::with_reply;
 use phx_domain::session::*;
 use phx_domain::state::{Agent, Block, Mode, Queued, Snapshot, Tab, Tone};
 use phx_domain::tab::{Gathered, Sent};
-use phx_domain::{conversations, edits, model, redact, roll, work};
+use phx_domain::{conversations, edits, model, redact, roll, team, work};
 use phx_models::choices::{self, claude_name};
 use phx_models::{deepseek, free, grok, keys::Key};
 use phx_pages::library;
@@ -32,21 +32,23 @@ struct Running {
     claude: bool,
     /// Started with the economy on.
     economy: bool,
+    /// The agents it was started with.
+    team: Option<Value>,
 }
 
 /// The turn a tab is in, for the history and the memory.
-struct Turn {
+pub(crate) struct Turn {
     started: i64,
-    prompt: String,
-    uuid: String,
-    tools: u64,
+    pub prompt: String,
+    pub uuid: String,
+    pub tools: u64,
 }
 
 #[derive(Default)]
 pub(crate) struct Sessions {
     all: HashMap<String, Running>,
     last_serial: u64,
-    turns: HashMap<String, Turn>,
+    pub turns: HashMap<String, Turn>,
     /// Tabs whose message waits for the old process to end.
     preparing: HashSet<String>,
     /// Session and number of messages, as last saved.
@@ -68,6 +70,7 @@ impl Engine {
         // Read now, so that what was edited since the last start applies.
         let agents = phx_domain::agents::load(&tab.cwd);
         let agent = settings.agent.as_ref().and_then(|id| agents.iter().find(|a| a.id == *id));
+        let roles = team::team_agents(&team::load(), model::is_deepseek(&model));
         let is_grok = model::is_grok(&model);
         let economy = self.economy();
         let orchestrated = model::is_orchestrator(&model) && economy;
@@ -125,13 +128,15 @@ impl Engine {
                 memory: scene.memory(),
                 radar: choices::installed("grok"),
                 deepseek: orchestrated,
+                codegraph: tab.mode != Mode::Chat && phx_codegraph::applies(&tab.cwd),
                 no_code_delegation: work::is_work(&tab.cwd),
                 library: library::mcp_server(),
                 agents: !free,
+                team: roles.clone(),
             };
             claude::start(options, emit)
         };
-        let running = Running { session, serial, claude: !is_grok, economy };
+        let running = Running { session, serial, claude: !is_grok, economy, team: roles };
         self.sessions.all.insert(self.tabs[i].id.clone(), running);
     }
 
@@ -156,6 +161,10 @@ impl Engine {
         self.settle();
         self.logs = None;
         let gone: Vec<Session> = (0..self.tabs.len()).filter_map(|i| self.stop_session(i)).collect();
+        for i in 0..self.tabs.len() {
+            self.answer_ended(i, AgentEnd::Stopped, None);
+        }
+        self.end_lost_agents();
         self.sessions.closed = true;
         let (tx, rx) = oneshot::channel();
         tokio::spawn(async move {
@@ -168,14 +177,23 @@ impl Engine {
     }
 
     fn tell(&mut self, i: usize, order: ToSession) {
-        let (economy, id) = (self.economy(), &self.tabs[i].id);
+        // An agent the user added or changed is there from the next message.
+        let paid = model::is_deepseek(self.tabs[i].model_name());
+        let (economy, team, id) = (self.economy(), team::team_agents(&team::load(), paid), &self.tabs[i].id);
         let good = self.sessions.all.get(id).is_some_and(|r| {
             // Not while it works: agents live in that process.
-            r.session.running() && (self.tabs[i].working() || r.economy == economy)
+            r.session.running() && (self.tabs[i].working() || r.economy == economy && r.team == team)
         });
         if !good {
             self.start_session(i);
         }
+        if let Some(running) = self.sessions.all.get(&self.tabs[i].id) {
+            running.session.tell(order);
+        }
+    }
+
+    /// To the program that runs, if one does.
+    pub(crate) fn order(&self, i: usize, order: ToSession) {
         if let Some(running) = self.sessions.all.get(&self.tabs[i].id) {
             running.session.tell(order);
         }
@@ -370,6 +388,7 @@ impl Engine {
 
     /// Stops the turn. The queue waits, and what Claude had not taken in is taken back.
     pub(crate) fn interrupt(&mut self, i: usize) {
+        self.answer_ended(i, AgentEnd::Stopped, None);
         self.tabs[i].hold(true);
         if self.tabs[i].running_agents().next().is_some() {
             // Agents ignore an interrupt and would go on spending: ending the process is what stops them at once.
@@ -432,6 +451,10 @@ impl Engine {
                 b.diff = diff.or(b.diff.take());
             });
         }
+        if choice != Choice::Deny {
+            self.agent_resumed(i, &p.tool_id);
+        }
+        let tab = &mut self.tabs[i];
         let always = (choice == Choice::Always && p.danger.is_none()).then_some(p.tool);
         tab.permission_done(choice != Choice::Deny, always);
         Ok(())
@@ -441,7 +464,17 @@ impl Engine {
 
     fn on_event(&mut self, id: &str, serial: u64, event: SessionEvent) {
         let Some(i) = self.at(id) else { return };
-        let Some(running) = self.sessions.all.get(id).filter(|r| r.serial == serial) else { return };
+        if self.sessions.all.get(id).is_none_or(|r| r.serial != serial) {
+            return;
+        }
+        // Before the user is asked: what must wait is not theirs to decide.
+        if let SessionEvent::Permission { request_id, tool, input, .. } = &event
+            && let Some(message) = self.hold_agent(i, tool, input)
+        {
+            let decision = Decision::Deny { message };
+            return self.order(i, ToSession::Respond { request_id: request_id.clone(), decision });
+        }
+        let Some(running) = self.sessions.all.get(id) else { return };
         let tab = &self.tabs[i];
         let mut gathered = Gathered::default();
         match &event {
@@ -488,7 +521,9 @@ impl Engine {
             _ => {}
         }
         self.attention(i, &event);
+        self.watch_agents(i, &event);
         self.tabs[i].apply(event.clone(), gathered);
+        self.watch_tasks(i);
         match event {
             SessionEvent::ToolResult { id, text, is_error: false } => {
                 if self.tabs[i].tool(&id).is_some_and(|t| t.name.starts_with("mcp__tickets__")) {
@@ -603,6 +638,7 @@ impl Engine {
         if provider == "deepseek" {
             *tab.cost_usd.get_or_insert(0.0) += cost.unwrap_or(0.0);
         }
+        let used = crate::agentops::uses(provider, &name, usage, by_model);
         let sum = |of: fn(&ModelTokens) -> u64, alone: u64| {
             if by_model.is_empty() { alone } else { by_model.values().map(of).sum() }
         };
@@ -637,6 +673,7 @@ impl Engine {
             trace::record(&trace::file(), call, &tab.cwd);
         }
         phx_usage::record(&phx_usage::file(), row);
+        self.answer_used(i, used);
         if provider == "deepseek" {
             self.refresh_balance();
         }

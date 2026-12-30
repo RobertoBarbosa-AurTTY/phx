@@ -75,6 +75,9 @@ pub struct AppInfo {
     /// DeepClaude hands work to DeepSeek now.
     pub economy: bool,
     pub models: Vec<ModelInfo>,
+    /// Grows at each thing an agent does: the AgentOps tab reads again when it changes.
+    #[serde(rename = "agentEvents")]
+    pub agent_events: u64,
     /// A newer version is out: the bar offers it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update: Option<String>,
@@ -464,6 +467,10 @@ pub enum Ask {
     },
     Interrupt {
         tab: String,
+    },
+    /// One agent, of any tab.
+    StopAgent {
+        id: String,
     },
     Permit {
         tab: String,
