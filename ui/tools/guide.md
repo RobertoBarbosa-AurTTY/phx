@@ -34,6 +34,8 @@ user in their own language. **Do not write code of the app in this step.**
 - **Never remove a user's decision.** When the file exists, change only what was asked, and keep ids, positions and notes.
 - **`notes`** is the depth, in Markdown. In a web app or API: each endpoint with what it takes, returns and its errors. In a database:
   tables, fields, relations, indexes and the rules it keeps. In a worker: each job. In an outside service: what is sent to it.
+  This is the SPEC of the part. Two more fields, in Markdown too, only when the user asks for them: `prd` (what the part is for) and
+  `rules` (what every agent must follow when it writes that part). Those words are the user's: never drop or reword them.
 - **Few cards.** Only the parts this app needs, usually 2 to 6. No queue, cache or worker without a reason written in its notes.
 - **Position.** `x` and `y` are the top left corner, in multiples of 20. A card is 200 × 80: leave 120 between columns and 100
   between rows. The main path goes from left to right.

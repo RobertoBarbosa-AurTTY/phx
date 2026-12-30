@@ -22,7 +22,7 @@ const picture = (kind: "image" | "page" | "icon", query: Record<string, string |
 export const imageById = (id: string) => picture("image", { id });
 export const imageByPath = (src: string) => picture("image", { src });
 export const pageImage = (slug: string, page: number, width: number, version: string) => picture("page", { slug, page, width, version });
-export const iconImage = (name: string) => picture("icon", { name });
+export const iconImage = (name: string) => picture("icon", { name, dark: 1 });
 
 // ---- the engine
 export const ask = (what: Ask) => invoke<void>("ask", { ask: what });

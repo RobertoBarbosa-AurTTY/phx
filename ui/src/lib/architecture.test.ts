@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { type Architecture, type Card, EMPTY, GROUPS, KINDS, addCard, addLink, choose, overlap, parse, questions, remove, resolveTabPath, toMarkdown, wrongBox } from "./architecture";
+import { type Architecture, type Card, EMPTY, GROUPS, KINDS, addCard, addLink, choose, drawLines, madeWith, moveLink, overlap, parse, progress, questions, remove, resolveTabPath, toMarkdown, wrongBox } from "./architecture";
 
 const card = (id: string, kind: Card["kind"], more: Partial<Card> = {}): Card => ({ id, kind, name: id, x: 0, y: 0, spec: {}, notes: "", suggested: [], ...more });
 const doc = (more: Partial<Architecture>): Architecture => ({ ...EMPTY, name: "Shop", ...more });
@@ -77,11 +77,61 @@ test("the text for the agents has the choices, the links and what is left to dec
     places: [{ id: "vps", name: "VPS", spec: { containers: "Docker" }, notes: "", suggested: [] }],
   });
   const text = toMarkdown(d);
-  for (const part of ["## Web app", "- Architecture: MVC", "- Routing: File-based: each folder is an endpoint", "- Tests: Unit, E2E", "- Runs in: VPS", "- Calls Database: reads and writes", "\n### Endpoints", "- Engine: **to decide**", "## Deploy: VPS", "- Containers: Docker", "## To decide"]) expect(text).toContain(part);
+  for (const part of ["## Web app", "- Architecture: MVC", "- Routing: File-based: each folder is an endpoint", "- Tests: Unit, E2E", "- Runs in: VPS", "- Calls Database: reads and writes", "\n#### Endpoints", "- Engine: **to decide**", "## Deploy: VPS", "- Containers: Docker", "## To decide"]) expect(text).toContain(part);
 });
 
 test("a card drawn in the box of a place where it does not run is noticed", () => {
   const places = [{ id: "vps", name: "VPS", spec: {}, notes: "", suggested: [] }];
   const cards = [card("a", "web", { place: "vps" }), card("b", "database", { place: "vps", x: 600 }), card("wa", "service", { x: 300 }), card("mail", "service", { x: 300, y: 300 })];
   expect(cards.map((c) => wrongBox(c, { cards, places })?.id)).toEqual([undefined, undefined, "vps", undefined]);
+});
+
+test("counts what is decided and what is left in each part", () => {
+  const d = doc({ cards: [card("mail", "email"), card("db", "database", { place: "vps", spec: { engine: "MySQL" } })], places: [{ id: "vps", name: "VPS", spec: { containers: "Docker" }, notes: "", suggested: [] }], links: [{ from: "db", to: "mail", label: "" }] });
+  const { left, done, total } = progress(d);
+  expect(done).toBe(2);
+  expect(left.get("vps")).toBe(2);
+  expect(total).toBe(2 + [...left.values()].reduce((a, b) => a + b, 0));
+  expect(progress(choose(d, d.places[0]!, "hosting", "VPS"))).toMatchObject({ done: 3, total });
+});
+
+const linkOf = (from: string, to: string, label = "") => ({ from, to, label });
+test("a link is a soft curve between the sides that face each other", () => {
+  const between = (b: { x: number; y: number }, label = "") => drawLines([card("a", "web"), card("b", "api", b)], [linkOf("a", "b", label)])[0]!;
+  expect(between({ x: 320, y: 0 }).ends).toMatchObject({ from: { x: 206, y: 40 }, to: { x: 314, y: 40 } });
+  expect(between({ x: -320, y: 0 }).ends).toMatchObject({ from: { x: -6, y: 40 }, to: { x: -114, y: 40 } });
+  expect(between({ x: 0, y: 180 })).toMatchObject({ d: "M100 86C100 125.6 100 134.4 100 174", x: 100, y: 130 });
+  // to the side even when it is further up than away: the name of the place is above the card
+  expect(between({ x: 320, y: -400 }).ends.from).toMatchObject({ x: 206, y: 40 });
+  // a long label on a short line leaves the arrow in sight
+  expect(between({ x: 320, y: 0 }, "agendamentos").y).toBeLessThan(40);
+  // one on top of the other: nothing breaks
+  expect(between({ x: 0, y: 0 }).d).not.toContain("NaN");
+});
+
+test("links on the same side of a card leave side by side, in the order of where they go", () => {
+  const cards = [card("api", "api"), card("low", "database", { x: 400, y: 300 }), card("high", "storage", { x: 400, y: -300 })];
+  const [low, high] = drawLines(cards, [linkOf("api", "low"), linkOf("api", "high")]);
+  expect(high!.ends.from.y).toBeLessThan(low!.ends.from.y);
+  expect(drawLines(cards, [linkOf("api", "gone")])).toEqual([]);
+});
+
+test("one end of a link goes to another card, unless they are already linked", () => {
+  const d = doc({ cards: [card("a", "web"), card("b", "api"), card("c", "database")], links: [linkOf("a", "b", "orders"), linkOf("b", "c")] });
+  expect(moveLink(d, d.links[0]!, "to", "c").links[0]).toEqual(linkOf("a", "c", "orders"));
+  expect(moveLink(d, d.links[0]!, "from", "c")).toBe(d);
+  expect(moveLink(d, d.links[0]!, "to", "a")).toBe(d);
+});
+
+test("a part added by its technology comes with it decided", () => {
+  expect(addCard(doc({}), "api", 0, 0, "Axum").doc.cards[0]!.spec).toEqual({ framework: "Axum", language: "Rust" });
+  expect(addCard(doc({}), "service", 0, 0, "Stripe").doc.cards[0]).toMatchObject({ name: "Stripe", spec: { provider: "Stripe" } });
+  for (const kind of Object.keys(KINDS) as (keyof typeof KINDS)[]) expect(madeWith(kind)?.options.length, kind).toBeGreaterThan(0);
+});
+
+test("the PRD, the SPEC and the rules of a part are kept, and reach the agents", () => {
+  const d = doc({ cards: [card("api", "api", { prd: "# Why\n\nBook in a minute", notes: "- [ ] refuses a taken hour", rules: "- never use an ORM" })] });
+  expect(parse(JSON.stringify(d)).doc).toEqual(d);
+  const text = toMarkdown(d);
+  for (const part of ["### PRD\n\n#### Why", "### SPEC\n\n- [ ] refuses", "### Rules\n\n- never use an ORM"]) expect(text).toContain(part);
 });

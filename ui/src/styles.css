@@ -16,6 +16,7 @@
   --color-yellow: #e0af68;
   --color-purple: #bb9af7;
   --color-red: #f7768e;
+  --color-teal: #5ec4b6;
   --color-bubble-user: #273248;
   --color-bubble-claude: #161922;
   --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
@@ -42,6 +43,14 @@ button {
   :focus-visible {
     outline: 2px solid var(--color-accent);
     outline-offset: 2px;
+  }
+  /* A click on a button should not leave the accent ring behind (WebKit shows it on click). Keyboard
+     focus still reads on links and form fields, where it matters most. */
+  button:focus,
+  button:focus-visible,
+  [role="button"]:focus,
+  [role="button"]:focus-visible {
+    outline: none;
   }
 }
 ::selection {

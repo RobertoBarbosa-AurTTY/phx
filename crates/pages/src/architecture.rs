@@ -10,13 +10,22 @@ use std::time::UNIX_EPOCH;
 
 const GENERATED: &str = "docs/architecture.generated.md";
 
-/// What the model is told in a project that has one.
+/// What the model is told in a project that has one. `CLAUDE.md` is not here: the agents read it by themselves.
 pub fn prompt(cwd: &Path) -> Option<String> {
-    cwd.join(GENERATED).exists().then(|| {
-        format!(
-            "The user decided the architecture of this project in {GENERATED}. Read it before you plan, write or change code, and follow it. Ask the user about what it marks as \"to decide\" when your work depends on it, and before going against it. It is made from docs/architecture.json: to change the architecture, follow the user's request there, never in the generated file."
-        )
-    })
+    let mut said = Vec::new();
+    let written: Vec<_> = ["docs/PRD.md", "docs/SPEC.md"].into_iter().filter(|f| cwd.join(f).exists()).collect();
+    if !written.is_empty() {
+        said.push(format!(
+            "The user wrote what this project must do in {}. Read it before you plan, write or change code, and follow it.",
+            written.join(" and ")
+        ));
+    }
+    if cwd.join(GENERATED).exists() {
+        said.push(format!(
+            "The user decided the architecture of this project in {GENERATED}. Read it before you plan, write or change code, and follow it: what is under \"Rules\" in a part is binding whenever you work on that part. Ask the user about what it marks as \"to decide\" when your work depends on it, and before going against it. It is made from docs/architecture.json: to change the architecture, follow the user's request there, never in the generated file."
+        ));
+    }
+    (!said.is_empty()).then(|| said.join("\n\n"))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -24,6 +33,10 @@ pub fn prompt(cwd: &Path) -> Option<String> {
 pub enum Name {
     Architecture,
     Screens,
+    Prd,
+    Spec,
+    /// `CLAUDE.md`, in the root of the project: where the agents look for it.
+    Rules,
 }
 
 impl Name {
@@ -31,6 +44,9 @@ impl Name {
         let docs = project.join("docs");
         match self {
             Self::Architecture => docs.join("architecture.json"),
+            Self::Prd => docs.join("PRD.md"),
+            Self::Spec => docs.join("SPEC.md"),
+            Self::Rules => project.join("CLAUDE.md"),
             Self::Screens => {
                 // Screens made before 2026-12-27 are in telas.json, and stay there.
                 let (new, old) = (docs.join("screens.json"), docs.join("telas.json"));
@@ -51,6 +67,9 @@ pub struct File {
 pub struct Files {
     pub architecture: File,
     pub screens: File,
+    pub prd: File,
+    pub spec: File,
+    pub rules: File,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -75,7 +94,15 @@ pub fn read(project: &Path, tools: PathBuf) -> Result<Project, Problem> {
         let text = if mtime == 0.0 { String::new() } else { fs::read_to_string(path)? };
         Ok(File { text, mtime })
     };
-    let all = || Ok(Files { architecture: file(Name::Architecture)?, screens: file(Name::Screens)? });
+    let all = || {
+        Ok(Files {
+            architecture: file(Name::Architecture)?,
+            screens: file(Name::Screens)?,
+            prd: file(Name::Prd)?,
+            spec: file(Name::Spec)?,
+            rules: file(Name::Rules)?,
+        })
+    };
     let files = all().map_err(because::<io::Error>("Could not read the files of the project."))?;
     Ok(Project { files, dir: project.into(), home: project == paths::home(), tools })
 }
@@ -121,6 +148,22 @@ mod tests {
         assert_eq!(
             (project.files.architecture.text.as_str(), project.files.screens.text.as_str()),
             ("{\"a\":1}", "old")
+        );
+    }
+
+    #[test]
+    fn the_documents_of_the_user_reach_the_agents() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(prompt(dir.path()).is_none());
+        save(dir.path(), Name::Prd, "book in a minute", 0.0, None).unwrap();
+        save(dir.path(), Name::Rules, "no ORM", 0.0, None).unwrap();
+        let said = prompt(dir.path()).unwrap();
+        assert!(said.contains("docs/PRD.md") && !said.contains("SPEC.md"));
+        assert_eq!(fs::read_to_string(dir.path().join("CLAUDE.md")).unwrap(), "no ORM");
+        let files = read(dir.path(), PathBuf::new()).unwrap().files;
+        assert_eq!(
+            (files.prd.text.as_str(), files.spec.mtime, files.rules.text.as_str()),
+            ("book in a minute", 0.0, "no ORM")
         );
     }
 }
