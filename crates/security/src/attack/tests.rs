@@ -172,3 +172,101 @@ async fn against_a_running_site_it_maps_the_surface_and_proves_the_reflection() 
     // The headers probe runs on every target and the site sends no CSP.
     assert!(events.iter().any(|e| matches!(e, AttackEvent::Finding { finding } if finding.probe == "security-headers" && finding.verdict == Verdict::Vulnerable)));
 }
+
+#[test]
+fn a_raw_request_splits_into_method_path_headers_and_body() {
+    let req =
+        parse_raw_request("POST /api/x?q=1 HTTP/1.1\nHost: h\nContent-Type: application/json\n\n{\"a\":1}").unwrap();
+    assert_eq!((req.method.as_str(), req.path.as_str()), ("POST", "/api/x?q=1"));
+    assert_eq!(req.headers.get("Content-Type").map(String::as_str), Some("application/json"));
+    assert_eq!(req.body.as_deref(), Some("{\"a\":1}"));
+    // A GET with no blank line has no body, and the method is upper-cased.
+    let get = parse_raw_request("get /only").unwrap();
+    assert_eq!((get.method.as_str(), get.body), ("GET".to_string().as_str(), None));
+    assert!(parse_raw_request("").is_err());
+}
+
+#[tokio::test]
+async fn the_workbench_sends_one_request_and_honours_the_scope_lock() {
+    let base = vulnerable_site().await;
+    let target = Target {
+        base: base.clone(),
+        url: base.clone(),
+        scope: Scope::default(),
+        destructive: false,
+        identities: vec![],
+    };
+    let req = parse_raw_request(&format!("GET /s?q=bench-7f3 HTTP/1.1\nHost: {}\n", &base[7..])).unwrap();
+    let ex = send_once(&target, req, Duration::from_secs(5)).await;
+    assert_eq!(ex.status, 200);
+    assert!(ex.res_body.contains("bench-7f3"), "the reflected value comes back in the body");
+
+    // A prod host that is not in scope gets nothing sent: the exchange carries the refusal, not an answer.
+    let prod = Target {
+        base: "https://not-mine.test".into(),
+        url: "https://not-mine.test".into(),
+        scope: Scope::default(),
+        destructive: false,
+        identities: vec![],
+    };
+    let blocked = send_once(&prod, parse_raw_request("GET /").unwrap(), Duration::from_secs(5)).await;
+    assert_eq!(blocked.status, 0);
+    assert!(blocked.error.unwrap_or_default().contains("out of scope"));
+}
+
+#[test]
+fn the_grid_tells_got_in_blocked_untested_and_not_applicable() {
+    use super::{Cover, Endpoint, Method, Verdict, build_coverage, route_key};
+    use std::collections::HashSet;
+    let ep = |m: Method, path: &str, q: &[(&str, &str)]| Endpoint {
+        method: m,
+        path: path.into(),
+        query: q.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        body: None,
+        files: vec![],
+    };
+    let finding = |probe: &str, verdict: Verdict, method: &str, path: &str| crate::attack::AttackFinding {
+        probe: probe.into(),
+        title: probe.into(),
+        severity: crate::scanners::Severity::High,
+        verdict,
+        impact: crate::attack::Impact::Read,
+        cwe: vec![],
+        what: String::new(),
+        reading: String::new(),
+        proof: vec![crate::attack::Exchange {
+            method: method.into(),
+            path: path.into(),
+            req_headers: Default::default(),
+            req_body: None,
+            status: 200,
+            res_headers: Default::default(),
+            res_body: String::new(),
+            ms: 0,
+            error: None,
+        }],
+        verified: None,
+    };
+    let search = ep(Method::Get, "/search", &[("q", "x")]);
+    let orders = ep(Method::Get, "/api/orders/1", &[("id", "1")]);
+    let home = ep(Method::Get, "/", &[]);
+    let endpoints = [search.clone(), orders, home];
+    // SQL and XSS were sent at /search; Access at /api/orders/1. SQL got in at /search.
+    let hits: HashSet<(String, String)> =
+        [("sqli-error", "GET /search"), ("reflected-xss", "GET /search"), ("broken-access", "GET /api/orders/1")]
+            .iter()
+            .map(|(p, k)| ((*p).to_string(), (*k).to_string()))
+            .collect();
+    let findings = [finding("sqli-error", Verdict::Vulnerable, "GET", "/search?q=x'")];
+    let cov = build_coverage(&endpoints, &hits, &findings);
+    let col = |c: &str| cov.columns.iter().position(|x| x == c).unwrap();
+    let row = |path: &str| cov.routes.iter().position(|r| r.path == path).unwrap();
+    assert_eq!(cov.cells[row("/search")][col("SQL")], Cover::GotIn);
+    assert_eq!(cov.cells[row("/search")][col("XSS")], Cover::Blocked);
+    assert_eq!(cov.cells[row("/search")][col("SSRF")], Cover::Untested); // applies, never sent
+    assert_eq!(cov.cells[row("/search")][col("Upload")], Cover::Na); // GET, no sense
+    assert_eq!(cov.cells[row("/api/orders/1")][col("Access")], Cover::Blocked);
+    assert_eq!(cov.cells[row("/api/orders/1")][col("SQL")], Cover::Untested);
+    assert_eq!(cov.cells[row("/")][col("SQL")], Cover::Na); // no parameter
+    assert_eq!(route_key("get", "/a?b=1"), "GET /a");
+}

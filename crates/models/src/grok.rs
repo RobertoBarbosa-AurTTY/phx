@@ -195,7 +195,7 @@ impl Acp {
                 }
             }
             // Grok takes nothing in during a turn, so there is nothing to take back.
-            ToSession::Cancel { .. } | ToSession::Stop => {}
+            ToSession::Cancel { .. } | ToSession::StopAgent { .. } | ToSession::Stop => {}
         }
     }
 
@@ -323,7 +323,13 @@ impl Acp {
     fn opened(&mut self, id: String) {
         let session_id = format!("{GROK_PREFIX}{id}");
         self.session = Some(id);
-        self.events.push(SessionEvent::Init { session_id, model: "grok".into(), mcp: vec![], commands: vec![] });
+        self.events.push(SessionEvent::Init {
+            session_id,
+            model: "grok".into(),
+            mcp: vec![],
+            commands: vec![],
+            agents: vec![],
+        });
         self.send_waiting();
     }
 

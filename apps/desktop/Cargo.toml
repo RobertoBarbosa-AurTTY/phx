@@ -18,6 +18,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 phx-base.workspace = true
+phx-codegraph.workspace = true
 phx-domain.workspace = true
 phx-engine.workspace = true
 phx-pages.workspace = true

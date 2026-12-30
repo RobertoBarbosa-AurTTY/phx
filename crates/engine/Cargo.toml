@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 phx-base.workspace = true
+phx-codegraph.workspace = true
 phx-domain.workspace = true
 phx-models.workspace = true
 phx-pages.workspace = true

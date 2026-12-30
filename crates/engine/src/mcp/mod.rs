@@ -1,4 +1,5 @@
 //! phx's own MCP servers. They are this same program, started by Claude Code as `phx mcp <name>`: JSON-RPC in lines, tools only.
+mod codegraph;
 mod deepseek;
 mod memory;
 mod radar;
@@ -37,6 +38,7 @@ pub enum Server {
     Memory,
     Radar,
     Deepseek,
+    Codegraph,
 }
 
 impl Server {
@@ -46,11 +48,14 @@ impl Server {
             Self::Memory => "memory",
             Self::Radar => "radar",
             Self::Deepseek => "deepseek",
+            Self::Codegraph => "codegraph",
         }
     }
 
     pub fn parse(name: &str) -> Option<Self> {
-        [Self::Tickets, Self::Memory, Self::Radar, Self::Deepseek].into_iter().find(|s| s.name() == name)
+        [Self::Tickets, Self::Memory, Self::Radar, Self::Deepseek, Self::Codegraph]
+            .into_iter()
+            .find(|s| s.name() == name)
     }
 
     /// The tools that need no permission. What spends money, sends code out or changes files is never here.
@@ -60,6 +65,7 @@ impl Server {
             Self::Memory => &["memory_save", "memory_read"],
             Self::Radar => &[],
             Self::Deepseek => &["summarize_document", "extract", "discard_delegation"],
+            Self::Codegraph => &codegraph::TOOLS,
         }
     }
 
@@ -70,6 +76,7 @@ impl Server {
                 json!({"CTUI_PROJECT": paths::base_name(cwd), "CTUI_TICKETS": phx_domain::tickets::folder()})
             }
             Self::Memory => json!({"CTUI_PROJECT_DIR": cwd, "CTUI_MEMORY": phx_domain::memory::root()}),
+            Self::Codegraph => json!({"CTUI_PROJECT_DIR": cwd}),
             Self::Radar | Self::Deepseek => json!({}),
         };
         json!({"command": paths::program(), "args": ["mcp", self.name()], "env": env})
@@ -81,6 +88,7 @@ impl Server {
             Self::Memory => memory::tools(),
             Self::Radar => radar::tools(),
             Self::Deepseek => deepseek::tools(),
+            Self::Codegraph => codegraph::tools(),
         }
     }
 
@@ -90,6 +98,7 @@ impl Server {
             Self::Memory => memory::call(tool, args),
             Self::Radar => radar::call(tool, args).await,
             Self::Deepseek => deepseek::call(tool, args).await,
+            Self::Codegraph => codegraph::call(tool, args).await,
         }
     }
 
@@ -195,7 +204,7 @@ mod tests {
 
     #[test]
     fn what_is_allowed_exists() {
-        for server in [Server::Tickets, Server::Memory, Server::Radar, Server::Deepseek] {
+        for server in [Server::Tickets, Server::Memory, Server::Radar, Server::Deepseek, Server::Codegraph] {
             assert_eq!(Server::parse(server.name()), Some(server));
             let tools = server.tools();
             let names: Vec<_> = tools.as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();

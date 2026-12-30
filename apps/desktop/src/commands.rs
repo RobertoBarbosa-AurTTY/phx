@@ -3,7 +3,7 @@ use chrono::Utc;
 use phx_base::{files, paths};
 use phx_domain::tickets::{self, Status, Ticket};
 use phx_engine::wire::{Ask, Patch};
-use phx_engine::{AgentFile, Handle};
+use phx_engine::{AgentEvents, AgentFile, Handle};
 use phx_pages::{architecture, archive, books, context_map, knowledge_map, library, memory_map, voice};
 use phx_usage::{dashboard, today};
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,8 @@ pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         leave,
         find_files,
         agents,
+        agent_events,
+        save_role,
         conversations,
         change_conversation,
         usage,
@@ -40,20 +42,37 @@ pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         project,
         save_project,
         new_project,
+        code_graph,
+        code_impact,
+        code_source,
         speak,
         update,
         audit,
         attack,
+        locate,
+        repeat,
+        window_control,
     ]
 }
 
-/// Layer 1 of the security audit: the three read-only tools on a folder, streamed event by event to the
+/// The folder or the file the user pointed the security tab at.
+fn audited(raw: &str) -> std::path::PathBuf {
+    let raw = raw.trim();
+    if raw.is_empty() { paths::home() } else { paths::resolve(&paths::home(), &paths::expand_home(raw)) }
+}
+
+/// Where the code declares each route the attack went through, so that the map can show the line to look at.
+#[tauri::command]
+async fn locate(folder: String, paths: Vec<String>) -> Answer<Vec<phx_security::routes::Place>> {
+    let target = audited(&folder);
+    blocking(move || phx_security::routes::locate(&target, &paths)).await
+}
+
+/// Layer 1 of the security audit: the three read-only tools on a folder or on one file, streamed event by event to the
 /// security tab, exactly as `phx audit <folder>` prints. It only reads the folder; the attacker is separate.
 #[tauri::command]
 async fn audit(folder: String, events: Channel<phx_security::Event>) -> Answer<()> {
-    let raw = folder.trim();
-    let dir = if raw.is_empty() { paths::home() } else { paths::resolve(&paths::home(), &paths::expand_home(raw)) };
-    phx_security::run_audit(&dir, |e| {
+    phx_security::run_audit(&audited(&folder), |e| {
         let _ = events.send(e);
     })
     .await;
@@ -118,6 +137,43 @@ async fn attack(
     Ok(())
 }
 
+/// The workbench of the security tab: send ONE request the user typed, as themselves or as one of the
+/// logged-in accounts, and get the exact answer back. Same scope lock as the attacker — a prod host is sent
+/// to only when it is listed and authorized — and the chosen account's header is masked in what comes back,
+/// so the session token never reaches the page. `send_as` is the index of an identity, or none for nobody.
+#[tauri::command]
+async fn repeat(
+    base: String,
+    authorized: bool,
+    request: String,
+    send_as: Option<usize>,
+    identities: Vec<IdentityIn>,
+) -> Answer<phx_security::attack::Exchange> {
+    let parsed = phx_security::attack::parse_url(base.trim())
+        .map_err(|e| format!("The target of the bench is not valid: {e}."))?;
+    let external = phx_security::mode_of(&parsed.origin) == phx_security::Mode::Prod;
+    let mut req = phx_security::attack::parse_raw_request(&request)?;
+    // The chosen account: add its header to the request, and remember it so it can be masked on the way back.
+    let chosen = send_as.and_then(|i| identities.get(i)).and_then(|id| {
+        id.header.split_once(':').map(|(k, v)| (id.name.clone(), k.trim().to_string(), v.trim().to_string()))
+    });
+    if let Some((_, key, value)) = &chosen {
+        req.headers.insert(key.clone(), value.clone());
+    }
+    let target = phx_security::Target {
+        base: parsed.origin.clone(),
+        url: parsed.full,
+        scope: phx_security::Scope { targets: if external { vec![parsed.host_port] } else { vec![] }, authorized },
+        destructive: false,
+        identities: vec![],
+    };
+    let mut ex = phx_security::attack::send_once(&target, req, std::time::Duration::from_secs(15)).await;
+    if let Some((name, key, _)) = &chosen {
+        ex.req_headers.insert(key.clone(), format!("{{{{{name}}}}}"));
+    }
+    Ok(ex)
+}
+
 /// Work that reads files leaves the window free.
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Answer<T> {
     tauri::async_runtime::spawn_blocking(work).await.map_err(|_| "phx failed here: see its log.".into())
@@ -152,6 +208,16 @@ async fn leave(engine: State<'_, Handle>, client: String) -> Answer<()> {
 #[tauri::command(rename = "files")]
 async fn find_files(engine: State<'_, Handle>, query: String) -> Answer<Vec<String>> {
     Ok(engine.files(&query).await)
+}
+
+#[tauri::command]
+async fn agent_events(engine: State<'_, Handle>) -> Answer<AgentEvents> {
+    Ok(engine.agent_events().await)
+}
+
+#[tauri::command]
+async fn save_role(engine: State<'_, Handle>, draft: phx_domain::team::Draft) -> Answer<()> {
+    engine.save_role(draft).await
 }
 
 #[tauri::command]
@@ -420,11 +486,59 @@ async fn new_project(name: String) -> Answer<PathBuf> {
     architecture::new_folder(&name)
 }
 
+// ---- the graph of the code
+
+#[tauri::command]
+async fn code_graph(engine: State<'_, Handle>, cwd: String) -> Answer<phx_codegraph::Index> {
+    phx_codegraph::index(&open_folder(&engine, &cwd).await?).await
+}
+
+#[derive(Serialize)]
+struct Impact {
+    reached: Vec<phx_codegraph::Reached>,
+    /// Word for word what an agent gets when it asks the same.
+    answer: Value,
+}
+
+#[tauri::command]
+async fn code_impact(engine: State<'_, Handle>, cwd: String, file: String) -> Answer<Impact> {
+    let index = phx_codegraph::index(&open_folder(&engine, &cwd).await?).await?;
+    Ok(Impact { reached: index.impact(index.find(&file)?, None), answer: phx_codegraph::impact(&index, &file, None)? })
+}
+
+#[tauri::command]
+async fn code_source(engine: State<'_, Handle>, cwd: String, file: String) -> Answer<String> {
+    let dir = open_folder(&engine, &cwd).await?;
+    blocking(move || phx_codegraph::source(&dir, &file)).await?
+}
+
 // ---- the voice
 
 #[tauri::command(rename = "voice")]
 async fn speak(ask: voice::Ask) -> Answer<Value> {
     voice::ask(ask).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum WindowAct {
+    Drag,
+    Minimize,
+    Maximize,
+    Close,
+}
+
+/// On Windows the bar of the window is drawn by the page. Closing asks first, as the X of the system does.
+#[tauri::command]
+fn window_control(window: tauri::WebviewWindow, act: WindowAct) -> Answer<()> {
+    let done = match act {
+        WindowAct::Drag => window.start_dragging(),
+        WindowAct::Minimize => window.minimize(),
+        WindowAct::Maximize if window.is_maximized().unwrap_or(false) => window.unmaximize(),
+        WindowAct::Maximize => window.maximize(),
+        WindowAct::Close => window.close(),
+    };
+    done.map_err(|e| e.to_string())
 }
 
 /// Installs the latest version. What to say, when phx does not start again by itself.

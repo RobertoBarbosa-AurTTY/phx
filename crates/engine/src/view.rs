@@ -130,6 +130,7 @@ impl Engine {
             }),
             economy: model::is_orchestrator(name) && self.economy(),
             models,
+            agent_events: self.watched.count,
             update: self.update.clone(),
         }
     }

@@ -2,6 +2,7 @@ import { Link } from "@/lib/router";
 import type { ReactNode, RefObject } from "react";
 import { SHORTCUTS } from "@/lib/commands";
 import { PAGES, type PageHref } from "@/lib/pages";
+import { WindowButtons, dragWindow } from "./window-buttons";
 
 interface Props {
   current: PageHref;
@@ -15,7 +16,7 @@ interface Props {
 export function TopBar({ current, help, children }: Props) {
   return (
     <>
-      <header className="flex h-11 shrink-0 items-center gap-1 border-b border-line px-2">
+      <header onMouseDown={dragWindow} className="flex h-11 shrink-0 items-center gap-1 border-b border-line px-2">
         <nav aria-label="Phoenix" className="flex h-full items-center">
           <Link href="/" className="px-2 font-bold whitespace-nowrap text-accent">
             ✱ <span className="max-sm:sr-only">Phoenix</span>
@@ -33,6 +34,7 @@ export function TopBar({ current, help, children }: Props) {
           ))}
         </nav>
         <div className="ml-auto flex items-center gap-1">{children}</div>
+        <WindowButtons />
       </header>
       <dialog ref={help} aria-labelledby="help-title" onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()} className="m-auto w-[min(34rem,92vw)] rounded-lg border border-line bg-panel text-text backdrop:bg-black/60">
         <div className="p-5">

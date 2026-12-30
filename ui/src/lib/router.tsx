@@ -1,4 +1,4 @@
-/** The pages of the window and the address between them. Small on purpose: five pages, and the browser's own history. */
+/** The pages of the window and the address between them. Small on purpose: a few pages, and the browser's own history. */
 import { Activity, type AnchorHTMLAttributes, type ComponentType, createContext, type MouseEvent, useContext, useMemo, useState, useSyncExternalStore } from "react";
 
 const CHANGED = "phx:address";

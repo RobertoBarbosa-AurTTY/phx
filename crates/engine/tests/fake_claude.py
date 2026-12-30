@@ -10,6 +10,8 @@ Each user message gets one streamed answer. Markers in the message pick the beha
 A user message sent during a turn waits; cancel_async_message drops it.
   #team     start two agents in the background: one ends in the turn, the other goes on after it
   #endteam  that other one ends
+  #plan     two tasks, the second waits for the first; an agent for the second is tried before and after the first is done
+  #hand     hand code to DeepSeek, which asks permission first
   #code     the answer has a block of code
 Everything phx sends (argv, user messages, control messages) is appended to $FAKE_LOG as JSON
 lines, and each turn is written to the session transcript under $HOME/.claude/projects like the
@@ -166,11 +168,12 @@ def stream(words, forever=False):
     return True
 
 
-def ask_permission(command="ls"):
+def ask_permission(command="ls", tool="Bash", given=None):
+    given = given or {"command": command}
     tool_id = "toolu_" + uuid.uuid4().hex[:12]
-    out({"type": "assistant", "message": {"id": str(uuid.uuid4()), "content": [{"type": "tool_use", "id": tool_id, "name": "Bash", "input": {"command": command}}]}})
+    out({"type": "assistant", "message": {"id": str(uuid.uuid4()), "content": [{"type": "tool_use", "id": tool_id, "name": tool, "input": given}]}})
     req = str(uuid.uuid4())
-    out({"type": "control_request", "request_id": req, "request": {"subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": tool_id, "input": {"command": command}}})
+    out({"type": "control_request", "request_id": req, "request": {"subtype": "can_use_tool", "tool_name": tool, "tool_use_id": tool_id, "input": given}})
     while True:
         for m in poll():
             if m.get("type") == "control_response":
@@ -187,7 +190,7 @@ def run_turn(msg):
     text = text_of(msg["message"]["content"])
     log({"user": text})
     record({"type": "user", "sessionId": sid, **({"uuid": msg["uuid"]} if msg.get("uuid") else {}), "message": {"role": "user", "content": text}})
-    out({"type": "system", "subtype": "init", "session_id": sid, "model": "fake", "mcp_servers": [], "slash_commands": []})
+    out({"type": "system", "subtype": "init", "session_id": sid, "model": "fake", "mcp_servers": [], "slash_commands": [], "agents": ["developer", "Explore"]})
     if "#team" in text:
         for name, doing in (("reader", "Reading a.txt"), ("tester", "Running tests")):
             task = {"type": "system", "task_id": name, "tool_use_id": "toolu_" + name}
@@ -196,6 +199,21 @@ def run_turn(msg):
     if "#team" in text or "#endteam" in text:
         done = "reader" if "#team" in text else "tester"
         out({"type": "system", "subtype": "task_notification", "task_id": done, "status": "completed", "summary": "report of " + done})
+    if "#plan" in text:
+        def use(name, given, answer):
+            tool_id = "toolu_" + uuid.uuid4().hex[:12]
+            out({"type": "assistant", "message": {"id": str(uuid.uuid4()), "content": [{"type": "tool_use", "id": tool_id, "name": name, "input": given}]}})
+            out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tool_id, "content": answer}]}})
+        use("TaskCreate", {"subject": "write it"}, "Task #1 created successfully: write it")
+        use("TaskCreate", {"subject": "test it"}, "Task #2 created successfully: test it")
+        use("TaskUpdate", {"taskId": "2", "addBlockedBy": ["1"], "owner": "tester"}, "Updated task #2")
+        agent = {"description": "#2 test it", "subagent_type": "tester", "prompt": "p"}
+        first = ask_permission(tool="Agent", given=agent)
+        use("TaskUpdate", {"taskId": "1", "status": "completed"}, "Updated task #1")
+        return finish("first %s, then %s" % (first, ask_permission(tool="Agent", given=agent)))
+    if "#hand" in text:
+        ask_permission(tool="mcp__deepseek__delegate_code", given={"task": "fix it", "level": "flash"})
+        return finish("handed")
     if "#perm" in text or "#push" in text:
         decision = ask_permission("git push" if "#push" in text else "ls")
         if decision is None:
@@ -227,3 +245,8 @@ while True:
     elif msg.get("type") == "control_request" and msg.get("request", {}).get("subtype") == "interrupt":
         log({"control": "interrupt-idle"})
         out({"type": "control_response", "response": {"subtype": "success", "request_id": msg.get("request_id")}})
+    elif msg.get("type") == "control_request" and msg.get("request", {}).get("subtype") == "stop_task":
+        task = {"type": "system", "task_id": msg["request"]["task_id"]}
+        out({**task, "subtype": "task_updated", "patch": {"status": "killed"}})
+        out({**task, "subtype": "task_notification", "status": "stopped", "summary": ""})
+        out({"type": "control_response", "response": {"subtype": "success", "request_id": msg.get("request_id"), "response": {}}})

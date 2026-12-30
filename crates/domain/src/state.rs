@@ -304,12 +304,18 @@ pub enum TaskStatus {
     Completed,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Task {
     #[serde(skip)]
     pub id: Option<String>,
     pub content: String,
     pub status: TaskStatus,
+    /// The numbers of those that must be completed before it.
+    #[serde(skip)]
+    pub needs: Vec<String>,
+    /// Who does it, when it was said.
+    #[serde(skip)]
+    pub owner: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]

@@ -6,6 +6,8 @@ AI building. In a window (`phx-desktop`, Tauri) and in the terminal (`phx`), ove
 - **Architecture.** Draw the parts of the project and how they connect, choose the technologies, and write the PRD, the
   SPEC and the rules (`CLAUDE.md`) of the whole and of each part. The agents read it all before they write code.
 - **Studio.** Design the screens; the agent builds them as they were drawn.
+- **AgentOps.** Who works on a request, on what and since when. See [AgentOps](#agentops).
+- **CodeGraph.** What the code is made of and what a change reaches, for you and for the agents. See [CodeGraph](#codegraph).
 - **Agents.** Claude Code and other models work in your folder, in tabs, with permissions, tickets and undo.
 - **Memory and library.** What the agents remember, and your books, at hand for them and for you.
 - **Same engine, two faces.** The terminal and the window draw the same state from `crates/engine`; a feature
@@ -61,12 +63,64 @@ Two layers, both of which the agent and the CLI run the same way, and neither of
   `--authorized` (you confirm written authorization) and a write/rce attack needs `--destructive` on top. An
   unauthorized host gets nothing sent to it.
 
-Both are in the window's **Security** tab (Audit / Attack) and the terminal's `secaudit` agent.
+The window's **Security** tab runs both on the project that is open in the chat and draws a **map**: who gets in,
+through which flaw, what that reaches, and the customer data. It takes the folder from the tab and the address from the
+conversation, and only attacks this computer; it can also read a single file (an endpoint, a job, a script). Each flaw
+shows the line to fix, what the running copy answered and what to do. "Cut" simulates a fix and shows how many paths are
+left. What a flaw *reaches* is inferred from its kind, not tested. The terminal has the `secaudit` agent.
+
+## CodeGraph
+
+The window's **CodeGraph** tab reads the TypeScript and JavaScript of the project that is open in the chat (`oxc`; nothing
+is run) and draws which file imports which, the symbols, what a change may reach, the circular imports and the size of each
+folder. It follows the `paths` of each `tsconfig.json`, the `imports` of each `deno.json`
+and what git ignores. Files that did not change are not read again:
+what was parsed is kept in `~/.cache/phoenix-a/codegraph`.
+
+Claude Code gets the same answers in short, with file and line, from the tools `codegraph_impact`, `codegraph_file`,
+`codegraph_find`, `codegraph_path` and `codegraph_cycles`.
+
+Every relation is an import written in the code. It does not say which function calls which, does not follow a symbol
+through a re-export with another name, and does not read other languages yet.
+
+## AgentOps
+
+The window's **AgentOps** tab shows who works on each request while it is answered, and what was done before:
+
+- **Live**: the conversation, which coordinates, and each agent with its model, task, state and last sign of life.
+- **Graph**: who handed work to whom, and which part must end before another; while nobody works, the team that may.
+- **Tasks**: the parts of the request: what waits and for what, what runs, what ended and what failed.
+- **Timeline**: every event, with filters.
+- **Costs**: tokens and price by model, exact, and the tokens of each agent as Claude Code counts them. It does not tell what
+  each agent cost, so that is not shown. Claude is in the plan; DeepSeek is tokens × price list.
+- **Agents**: the team, to turn on or off, change and add to.
+
+**The team** is a folder, `~/.config/phoenix-a/team`, with one Markdown file per agent: architect, developer, debugger,
+tester, reviewer and researcher to start from. The header has `name`, `description`, `model`, `can` (`read`, `edit`, `test`),
+`minutes` and `enabled`; the text is what it is told. A change, in the tab or in the file, applies from the next message. Any other
+agent that Claude Code offers (from a project, a plugin or itself), or that is seen working, registers itself in the tab.
+
+An agent uses the provider of the conversation it is in. One whose model is DeepSeek is offered only in a conversation with
+DeepSeek, and there every agent runs on the model of the conversation, whatever its file says.
+
+**Order and limits.** The conversation splits the demand into tasks, says what each one needs and starts the agents; you approve
+each one. What must not depend on the model is kept by phx: an agent whose task (`#2` at the start of its description) waits
+for another, or for itself in a circle, is refused, and so is one for a task at which agents failed twice since your last
+message. At most 3 work at the same time. One past its `minutes` (30 when not said; the time it waits for you does not count) is
+stopped, and **Stop** in the details of an agent ends only that one.
+
+**Try the team** writes a request in the chat box for up to three agents that only read; you send it.
+
+It only shows what was reported: a model or a number of tokens that nobody told is "not reported", an agent that asks for
+permission is waiting, not running, and one without a new action for 90 seconds is "quiet", which may be a long test or a
+stall. The events stay on this computer, in `~/.local/state/phoenix-a/agentops.jsonl`, masked and cut.
+
+Not there yet: what the agents of an agent do, a limit of tokens for each agent, and going on with agents after phx closes.
 
 ## Layout
 
 See `AGENTS.md` for the crate map and the rules. In short: `crates/{base,domain,usage,models,security,
-pages,engine}` hold the engine; `apps/{cli,desktop}` only draw and forward; `ui/` is the window's page.
+codegraph,pages,engine}` hold the engine; `apps/{cli,desktop}` only draw and forward; `ui/` is the window's page.
 
 ## License
 

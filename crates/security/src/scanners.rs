@@ -136,7 +136,7 @@ pub const SECRETS: Scanner = Scanner {
     label: "Secrets",
     finds: "a key, token or password committed to git",
     bin: "gitleaks",
-    install: "pacman -S gitleaks",
+    install: if cfg!(windows) { "scoop install gitleaks" } else { "pacman -S gitleaks" },
     // --redact so the raw output never carries the secret itself; the user sees it only by running it locally.
     args: |target| {
         args(&["detect", "--source", target, "--report-format", "json", "--no-banner", "--redact", "--exit-code", "0"])
@@ -183,7 +183,7 @@ pub const DEPS: Scanner = Scanner {
     label: "Dependencies",
     finds: "a dependency with a known vulnerability (CVE/GHSA)",
     bin: "osv-scanner",
-    install: "pacman -S osv-scanner",
+    install: if cfg!(windows) { "scoop install osv-scanner" } else { "pacman -S osv-scanner" },
     // Offline: the vulnerability databases come here and are compared here, so no dependency name leaves the machine.
     args: |target| {
         args(&[

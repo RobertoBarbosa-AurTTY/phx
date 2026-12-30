@@ -39,6 +39,7 @@ export type AttackEvent =
   | { t: "finding"; finding: AttackFinding }
   | { t: "held"; id: string; label: string; impact: Impact; reason: string }
   | { t: "surface"; pages: number; endpoints: number; isPhx: boolean; notes: string[] }
+  | { t: "coverage"; coverage: Coverage }
   | { t: "done"; total: number; vulnerable: number; probes: number };
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"]);
@@ -50,6 +51,20 @@ export function modeOf(url: string): Mode | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** One cell of the coverage grid: what happened when an attack met a route. */
+export type Cover = "got-in" | "blocked" | "unclear" | "untested" | "na";
+export interface Route {
+  method: string;
+  path: string;
+  params: string[];
+}
+/** Every route the crawler found (rows) against every parameter attack (columns), with a cell for each pair. */
+export interface Coverage {
+  columns: string[];
+  routes: Route[];
+  cells: Cover[][];
 }
 
 export const IMPACT_LABEL: Record<Impact, string> = { read: "reads data", write: "writes to the target", rce: "runs code" };

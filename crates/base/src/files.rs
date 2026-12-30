@@ -1,6 +1,7 @@
 //! Writing files so that a crash, or phx open twice, never leaves half of one.
 use std::fs;
 use std::io::{self, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,7 +10,11 @@ static DRAFTS: AtomicU64 = AtomicU64::new(0);
 
 /// Replaces the whole file at once. Its permissions stay; a new file is readable only by the user.
 pub fn write(path: &Path, content: impl AsRef<[u8]>) -> io::Result<()> {
+    #[cfg(unix)]
     let mode = fs::metadata(path).map_or(0o600, |m| m.permissions().mode() & 0o777);
+    // Windows: the folder of the user already keeps the others out.
+    #[cfg(not(unix))]
+    let mode = 0o600;
     write_mode(path, content, mode)
 }
 
@@ -27,10 +32,18 @@ fn write_mode(path: &Path, content: impl AsRef<[u8]>, mode: u32) -> io::Result<(
     let draft: PathBuf =
         folder.join(format!(".{name}.{}-{}.tmp", std::process::id(), DRAFTS.fetch_add(1, Ordering::Relaxed)));
     let written = (|| {
-        let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&draft)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(mode);
+        #[cfg(not(unix))]
+        let _ = mode;
+        let mut file = options.open(&draft)?;
+        #[cfg(unix)]
         file.set_permissions(fs::Permissions::from_mode(mode))?;
         file.write_all(content.as_ref())?;
         file.sync_all()?;
+        drop(file);
         fs::rename(&draft, &path)
     })();
     if written.is_err() {
@@ -47,6 +60,7 @@ pub fn read_json(path: &Path) -> Option<serde_json::Value> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn replaces_and_keeps_permissions() {
         let dir = tempfile::tempdir().unwrap();
@@ -62,6 +76,7 @@ mod tests {
         assert_eq!(fs::read_dir(dir.path().join("a")).unwrap().count(), 1, "no draft is left behind");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_link_stays_a_link() {
         let dir = tempfile::tempdir().unwrap();

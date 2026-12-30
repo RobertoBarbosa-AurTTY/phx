@@ -1,15 +1,18 @@
 /** The way to the Rust side: commands, live patches and pictures. Nothing here speaks HTTP. */
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
+import type { AgentEvents, RoleDraft } from "./agentops";
 import type { Agent } from "./agents";
 import type { FileName, Files } from "./architecture";
 import type { Job, Staged } from "./books";
+import type { Impact, Index } from "./codegraph";
 import type { Conversation } from "./conversations";
-import type { AttackEvent } from "./attack";
+import type { AttackEvent, Exchange } from "./attack";
 import type { AuditEvent } from "./audit";
 import type { Ask, Patch } from "./engine";
 import type { ContextMapData, Graph, MemoryMapData } from "./graph";
 import type { DayHistory } from "./history";
 import type { Book, Heading, Passage, SearchMode } from "./library";
+import type { Place } from "./security-map";
 import type { Usage } from "./usage";
 
 /** What went wrong, as the page shows it. Commands fail with the sentence itself. */
@@ -31,10 +34,13 @@ export function connect(client: string, onPatch: (patch: Patch) => void) {
   patches.onmessage = onPatch;
   return invoke<void>("connect", { client, patches });
 }
+export const windowControl = (act: "drag" | "minimize" | "maximize" | "close") => invoke<void>("window_control", { act });
 export const update = () => invoke<string>("update");
 export const leave = (client: string) => invoke<void>("leave", { client });
 export const files = (query: string) => invoke<string[]>("files", { query });
 export const agents = () => invoke<Agent[]>("agents");
+export const agentEvents = () => invoke<AgentEvents>("agent_events");
+export const saveRole = (draft: RoleDraft) => invoke<void>("save_role", { draft });
 export const conversations = (query = "") => invoke<Conversation[]>("conversations", { query });
 export const changeConversation = (id: string, change: "archive" | "unarchive" | "delete") => invoke<void>("change_conversation", { id, change });
 export const usage = () => invoke<Usage>("usage");
@@ -77,6 +83,12 @@ export const project = (cwd: string) => invoke<Project>("project", { cwd });
 export const saveProject = (cwd: string, name: FileName, text: string, seen: number, generated?: string) => invoke<number>("save_project", { cwd, name, text, seen, generated });
 export const newProject = (name: string) => invoke<string>("new_project", { name });
 
+// ---- the graph of the code
+/** Reads again only what changed since the last time. */
+export const codeGraph = (cwd: string) => invoke<Index>("code_graph", { cwd });
+export const codeImpact = (cwd: string, file: string) => invoke<Impact>("code_impact", { cwd, file });
+export const codeSource = (cwd: string, file: string) => invoke<string>("code_source", { cwd, file });
+
 // ---- voice
 type VoiceAsk = { op: "warm" } | { op: "stt"; audio: string } | { op: "tts"; text: string };
 export const voice = <T>(what: VoiceAsk) => invoke<T>("voice", { ask: what });
@@ -88,6 +100,9 @@ export function audit(folder: string, onEvent: (event: AuditEvent) => void) {
   events.onmessage = onEvent;
   return invoke<void>("audit", { folder, events });
 }
+
+/** Where the code declares each route that was attacked. A route that is not found is left out. */
+export const locate = (folder: string, paths: string[]) => invoke<Place[]>("locate", { folder, paths });
 
 export interface AttackArgs {
   url: string;
@@ -101,3 +116,14 @@ export function attack(args: AttackArgs, onEvent: (event: AttackEvent) => void) 
   events.onmessage = onEvent;
   return invoke<void>("attack", { ...args, events });
 }
+
+export interface RepeatArgs {
+  base: string;
+  authorized: boolean;
+  request: string;
+  /** Index of the identity to send as, or null for nobody. */
+  sendAs: number | null;
+  identities: { name: string; header: string }[];
+}
+/** Sends ONE request from the workbench and returns its answer. Scope-locked; the account header is masked. */
+export const repeat = (args: RepeatArgs) => invoke<Exchange>("repeat", { ...args } as Record<string, unknown>);

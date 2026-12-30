@@ -107,6 +107,7 @@ impl Parser {
                 model: string(&msg["model"]),
                 mcp: list(&msg["mcp_servers"]).filter_map(|m| McpServer::deserialize(m).ok()).collect(),
                 commands: read(&msg["slash_commands"]),
+                agents: read(&msg["agents"]),
             }],
             "thinking_tokens" => vec![SessionEvent::Thinking],
             subtype => self.agent(subtype, msg).into_iter().collect(),
@@ -139,15 +140,20 @@ impl Parser {
                 let said = [&msg["description"], &msg["last_tool_name"]];
                 let doing = said.into_iter().filter_map(Value::as_str).find(|s| !s.is_empty()).unwrap_or("working");
                 let actions = msg["usage"]["tool_uses"].as_u64().unwrap_or(0);
-                Some(SessionEvent::AgentProgress { id, doing: doing.into(), actions })
+                let tokens = msg["usage"]["total_tokens"].as_u64();
+                Some(SessionEvent::AgentProgress { id, doing: doing.into(), actions, tokens })
             }
             "task_updated" if msg["patch"]["is_backgrounded"] == true => Some(SessionEvent::AgentBackground { id }),
-            "task_updated" => {
-                end(&msg["patch"]["status"]).map(|status| SessionEvent::AgentEnded { id, status, report: None })
-            }
+            "task_updated" => end(&msg["patch"]["status"]).map(|status| SessionEvent::AgentEnded {
+                id,
+                status,
+                report: None,
+                tokens: None,
+            }),
             "task_notification" => {
                 let report = msg["summary"].as_str().map(Into::into);
-                end(&msg["status"]).map(|status| SessionEvent::AgentEnded { id, status, report })
+                let tokens = msg["usage"]["total_tokens"].as_u64();
+                end(&msg["status"]).map(|status| SessionEvent::AgentEnded { id, status, report, tokens })
             }
             _ => None,
         }
@@ -252,12 +258,18 @@ mod tests {
         let mcp = vec![McpServer { name: "x".into(), status: "connected".into() }];
         assert_eq!(
             one(full),
-            [E::Init { session_id: "s".into(), model: "m".into(), mcp, commands: vec!["compact".into()] }]
+            [E::Init {
+                session_id: "s".into(),
+                model: "m".into(),
+                mcp,
+                commands: vec!["compact".into()],
+                agents: vec![]
+            }]
         );
         let bare = json!({"type": "system", "subtype": "init", "session_id": "s"});
         assert_eq!(
             one(bare),
-            [E::Init { session_id: "s".into(), model: String::new(), mcp: vec![], commands: vec![] }]
+            [E::Init { session_id: "s".into(), model: String::new(), mcp: vec![], commands: vec![], agents: vec![] }]
         );
         assert_eq!(one(json!({"type": "system", "subtype": "thinking_tokens"})), [E::Thinking]);
         assert_eq!(one(json!({"type": "system", "subtype": "hook_started"})), []);
@@ -390,17 +402,27 @@ mod tests {
             task("a", "task_started", start),
             [E::AgentStarted { id: id(), name: "team-reader".into(), task: "Read".into(), background: true }]
         );
-        let step = json!({"description": "", "last_tool_name": "Read", "usage": {"tool_uses": 2}});
-        assert_eq!(task("a", "task_progress", step), [E::AgentProgress { id: id(), doing: "Read".into(), actions: 2 }]);
+        let step = json!({"description": "", "last_tool_name": "Read", "usage": {"tool_uses": 2, "total_tokens": 900}});
+        assert_eq!(
+            task("a", "task_progress", step),
+            [E::AgentProgress { id: id(), doing: "Read".into(), actions: 2, tokens: Some(900) }]
+        );
         assert_eq!(
             task("a", "task_updated", json!({"patch": {"is_backgrounded": true}})),
             [E::AgentBackground { id: id() }]
         );
         assert_eq!(task("a", "task_updated", json!({"patch": {"status": "running"}})), []);
-        let killed = E::AgentEnded { id: id(), status: AgentEnd::Stopped, report: None };
+        let killed = E::AgentEnded { id: id(), status: AgentEnd::Stopped, report: None, tokens: None };
         assert_eq!(task("a", "task_updated", json!({"patch": {"status": "killed"}})), [killed]);
-        let done = E::AgentEnded { id: id(), status: AgentEnd::Ok, report: Some("found".into()) };
-        assert_eq!(task("a", "task_notification", json!({"status": "completed", "summary": "found"})), [done]);
+        let done = E::AgentEnded { id: id(), status: AgentEnd::Ok, report: Some("found".into()), tokens: Some(4673) };
+        assert_eq!(
+            task(
+                "a",
+                "task_notification",
+                json!({"status": "completed", "summary": "found", "usage": {"total_tokens": 4673}})
+            ),
+            [done]
+        );
         assert_eq!(task("b", "task_started", json!({"task_type": "local_bash"})), []);
         assert_eq!(task("b", "task_notification", json!({"status": "completed"})), []);
     }

@@ -8,7 +8,7 @@ import { Prose } from "./markdown";
 const plural = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
 /** The time, each second while `on`. Before the first tick, 0: what depends on it is not shown yet. */
-function useNow(on: boolean): number {
+export function useNow(on: boolean): number {
   const [now, setNow] = useState(0);
   useEffect(() => {
     const tick = () => setNow(Date.now());

@@ -124,6 +124,7 @@ impl Engine {
             }
             Ask::Resume { .. } => self.tab_mut().hold(false),
             Ask::Interrupt { .. } => self.interrupt(i),
+            Ask::StopAgent { id } => self.stop_agent(&id)?,
             Ask::Permit { request_id, choice, edited, answers, .. } => {
                 self.permit(&request_id, choice, edited, answers)?;
             }

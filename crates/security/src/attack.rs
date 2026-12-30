@@ -17,8 +17,8 @@ use crate::scanners::{Severity, mask_secret};
 use futures_util::future::BoxFuture;
 use reqwest::Url;
 use serde::Serialize;
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// What an attack costs if it works: read of data, a write to the target, or code running on it.
@@ -264,6 +264,39 @@ fn clean(mut e: Exchange) -> Exchange {
     e
 }
 
+/// A raw HTTP request typed by hand in the workbench, split into parts. The first line is
+/// "METHOD path [HTTP/x]"; header lines (`Key: value`) follow until a blank line; the rest is the body. The
+/// Host line is kept for the record but the base decides the real host, so a typo there cannot change scope.
+pub fn parse_raw_request(text: &str) -> Result<Req, String> {
+    let text = text.replace("\r\n", "\n");
+    let mut lines = text.split('\n');
+    let first = lines.next().unwrap_or_default();
+    let mut words = first.split_whitespace();
+    let method = words.next().ok_or("the first line needs a method and a path")?.to_uppercase();
+    let path = words.next().ok_or("the first line needs a path, e.g. GET /api/x")?.to_string();
+    let mut headers = HashMap::new();
+    let mut body: Option<String> = None;
+    for line in lines {
+        if let Some(b) = body.as_mut() {
+            if !b.is_empty() {
+                b.push('\n');
+            }
+            b.push_str(line);
+        } else if line.trim().is_empty() {
+            body = Some(String::new());
+        } else if let Some((k, v)) = line.split_once(':') {
+            headers.insert(k.trim().to_string(), v.trim().to_string());
+        }
+    }
+    Ok(Req { method, path, headers, body: body.filter(|b| !b.is_empty()) })
+}
+
+/// One request sent by hand from the workbench: scope-locked like every probe (a prod host still needs to be
+/// listed and authorized), and masked like every proof before it comes back. Nothing here runs a probe.
+pub async fn send_once(target: &Target, req: Req, timeout: Duration) -> Exchange {
+    clean(raw_sender(target.clone(), timeout).send(req).await)
+}
+
 pub struct ProbeOpts {
     /// Seconds a timing attack asks the target to sleep; small in tests.
     pub sleep_s: u64,
@@ -433,11 +466,163 @@ pub enum AttackEvent {
         is_phx: bool,
         notes: Vec<String>,
     },
+    /// The grid of every route the crawler found against every parameter attack: tested, got in, or not reached.
+    Coverage {
+        coverage: Coverage,
+    },
     Done {
         total: usize,
         vulnerable: usize,
         probes: usize,
     },
+}
+
+/// One cell of the coverage grid: what happened when a kind of attack met a route.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Cover {
+    /// The attack got through here.
+    GotIn,
+    /// Tried and refused this time (not a guarantee).
+    Blocked,
+    /// Tried, but the answer did not settle it.
+    Unclear,
+    /// Not sent here: this route was never tested for this attack.
+    Untested,
+    /// This attack makes no sense for this route (no parameter, wrong method).
+    Na,
+}
+
+/// A route on the grid: how it is called and the parameters it takes.
+#[derive(Clone, Debug, Serialize)]
+pub struct Route {
+    pub method: String,
+    pub path: String,
+    pub params: Vec<String>,
+}
+
+/// The whole grid: the routes (rows), the attack groups (columns) and a cell for each pair.
+#[derive(Clone, Debug, Serialize)]
+pub struct Coverage {
+    pub columns: Vec<String>,
+    pub routes: Vec<Route>,
+    pub cells: Vec<Vec<Cover>>,
+}
+
+/// The columns of the grid: a label and the probe ids it stands for.
+const GROUPS: [(&str, &[&str]); 8] = [
+    ("SQL", &["sqli-error", "sqli-blind"]),
+    ("XSS", &["reflected-xss", "stored-xss"]),
+    ("Template", &["ssti"]),
+    ("SSRF", &["ssrf"]),
+    ("Access", &["broken-access"]),
+    ("CSRF", &["csrf"]),
+    ("Redirect", &["open-redirect"]),
+    ("Upload", &["file-upload"]),
+];
+
+/// A route's identity on the grid: the method and the path, without the query that a payload changes.
+fn route_key(method: &str, path: &str) -> String {
+    format!("{} {}", method.to_uppercase(), path.split('?').next().unwrap_or(path))
+}
+
+/// A parameter that names or carries an object id, which the access attack needs to tamper with.
+fn id_like(ep: &Endpoint) -> bool {
+    params(ep).iter().any(|n| {
+        let v = base_value(ep, n);
+        re_is_match(r"(?i)(^|_)(id|user|order|account|invoice|number|uuid|key)s?$", n)
+            || re_is_match(r"^\d+$", &v)
+            || re_is_match(r"(?i)^[0-9a-f]{8}-[0-9a-f]{4}-", &v)
+    })
+}
+
+/// Whether an attack group even makes sense for a route, by its shape — so "not tested" is not confused with
+/// "does not apply". A guess from the shape, not a test.
+fn applies(group: &str, ep: &Endpoint) -> bool {
+    let has_param = !ep.query.is_empty() || ep.body.as_ref().is_some_and(|b| !b.is_empty());
+    match group {
+        "Access" => id_like(ep),
+        "CSRF" | "Upload" => ep.method == Method::Post,
+        _ => has_param,
+    }
+}
+
+/// Builds the grid from the routes the crawler found, the ledger of what was actually sent, and the findings.
+/// Pure, so the whole truth table is pinned by tests. A route appears once; the query that varies is dropped.
+pub fn build_coverage(
+    endpoints: &[Endpoint],
+    hits: &HashSet<(String, String)>,
+    findings: &[AttackFinding],
+) -> Coverage {
+    let mut seen = HashSet::new();
+    let rows: Vec<&Endpoint> =
+        endpoints.iter().filter(|ep| seen.insert(route_key(ep.method.as_str(), &ep.path))).collect();
+    let cells = rows
+        .iter()
+        .map(|ep| {
+            let key = route_key(ep.method.as_str(), &ep.path);
+            GROUPS
+                .iter()
+                .map(|(col, ids)| {
+                    let group: Vec<&AttackFinding> =
+                        findings.iter().filter(|f| ids.contains(&f.probe.as_str())).collect();
+                    let got_in = group.iter().any(|f| {
+                        f.verdict == Verdict::Vulnerable
+                            && f.proof.iter().any(|ex| route_key(&ex.method, &ex.path) == key)
+                    });
+                    let tested = ids.iter().any(|id| hits.contains(&((*id).to_string(), key.clone())));
+                    if got_in {
+                        Cover::GotIn
+                    } else if tested {
+                        // The group reached this route but did not get in: refused, or it could not tell.
+                        if !group.is_empty()
+                            && group
+                                .iter()
+                                .all(|f| f.verdict == Verdict::Inconclusive && !f.title.ends_with("nothing to test"))
+                        {
+                            Cover::Unclear
+                        } else {
+                            Cover::Blocked
+                        }
+                    } else if applies(col, ep) {
+                        Cover::Untested
+                    } else {
+                        Cover::Na
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    Coverage {
+        columns: GROUPS.iter().map(|(c, _)| (*c).to_string()).collect(),
+        routes: rows
+            .iter()
+            .map(|ep| Route { method: ep.method.as_str().into(), path: ep.path.clone(), params: params(ep) })
+            .collect(),
+        cells,
+    }
+}
+
+/// The probe running now, and the (probe, route) pairs that were really sent. The sender fills it as it goes.
+type Ledger = Mutex<(String, HashSet<(String, String)>)>;
+
+/// Wraps a sender so every request it carries is noted under the probe running now: the ledger of what was
+/// really sent where, which tells a tested route from one that was never reached.
+fn watched(inner: Sender, ledger: Arc<Ledger>) -> Sender {
+    Sender::new(move |req| {
+        if let Ok(led) = ledger.lock() {
+            let (probe, _) = &*led;
+            if !probe.is_empty() {
+                let key = route_key(&req.method, &req.path);
+                let probe = probe.clone();
+                drop(led);
+                if let Ok(mut led) = ledger.lock() {
+                    led.1.insert((probe, key));
+                }
+            }
+        }
+        (inner.0)(req)
+    })
 }
 
 /// Is this target a phx install? A phx API route answers with its refuse message to a cross-site caller, and
@@ -500,6 +685,10 @@ pub async fn run_attack(
     });
 
     let opts = ProbeOpts { sleep_s, endpoints: surface.endpoints, identities };
+    // What each probe actually sends, under the probe's name, so the grid can tell tested from not reached.
+    let ledger = Arc::new(Mutex::new((String::new(), HashSet::new())));
+    let probe_send = watched(send.clone(), ledger.clone());
+    let mut all_findings: Vec<AttackFinding> = vec![];
     // Site-wide, then phx-only (if phx), then every parameter probe. When it is phx, the phx command probe
     // already covers execution, so the generic one (same id) is left out to avoid a duplicate finding.
     let plan: Vec<&Probe> = SITE_PROBES
@@ -515,24 +704,30 @@ pub async fn run_attack(
             continue;
         }
         probes += 1;
+        if let Ok(mut led) = ledger.lock() {
+            led.0 = probe.id.to_string();
+        }
         emit(AttackEvent::Probe {
             id: probe.id.into(),
             label: probe.label.into(),
             about: probe.about.into(),
             impact: probe.impact,
         });
-        let mut findings = (probe.run)(send, &target.base, &opts).await;
+        let mut findings = (probe.run)(&probe_send, &target.base, &opts).await;
         for finding in &mut findings {
             // Verification: re-run the probe for anything that got in. A real hole gets in again; a fluke does not.
             if finding.verdict == Verdict::Vulnerable {
-                let again = (probe.run)(send, &target.base, &opts).await;
+                let again = (probe.run)(&probe_send, &target.base, &opts).await;
                 finding.verified = Some(again.iter().any(|g| g.verdict == Verdict::Vulnerable));
                 vulnerable += 1;
             }
             emit(AttackEvent::Finding { finding: Box::new(finding.clone()) });
+            all_findings.push(finding.clone());
             total += 1;
         }
     }
+    let hits = ledger.lock().map(|l| l.1.clone()).unwrap_or_default();
+    emit(AttackEvent::Coverage { coverage: build_coverage(&opts.endpoints, &hits, &all_findings) });
     for (id, label, impact, _) in HELD_PROBES {
         let reason = attack_allowed(target, impact).err().unwrap_or_else(|| "declared, not implemented yet".into());
         emit(AttackEvent::Held { id: id.into(), label: label.into(), impact, reason });

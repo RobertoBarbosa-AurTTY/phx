@@ -171,6 +171,17 @@ async fn run(mut command: tokio::process::Command, limit: Duration) -> anyhow::R
     }
 }
 
+#[cfg(unix)]
+fn link(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(from, to)
+}
+
+/// Not on Windows: deleting the copy could follow the link and delete the dependencies of the project.
+#[cfg(not(unix))]
+fn link(_: &Path, _: &Path) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
 async fn git_raw(cwd: &Path, args: &[&str]) -> anyhow::Result<String> {
     let mut command = shell::command("git");
     command.args(args).current_dir(cwd);
@@ -238,7 +249,7 @@ impl Copy {
         }
         for name in DEPENDENCIES {
             let from = self.root.join(name);
-            if from.is_dir() && std::os::unix::fs::symlink(from, self.path.join(name)).is_ok() {
+            if from.is_dir() && link(&from, &self.path.join(name)).is_ok() {
                 self.linked.push(name);
             }
         }

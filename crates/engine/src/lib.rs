@@ -6,6 +6,7 @@ pub mod mcp;
 pub mod settings;
 pub mod wire;
 
+mod agentops;
 mod claude;
 mod commands;
 mod flows;
@@ -21,6 +22,7 @@ pub mod update;
 mod view;
 mod workspace;
 
+pub use agentops::{AgentEvents, Current};
 use logs::Logs;
 use overlay::Open;
 use phx_base::{format::now_ms, paths, shell};
@@ -75,6 +77,7 @@ pub struct Engine {
     tickets: Vec<Ticket>,
     sessions: sessions::Sessions,
     running_flows: flows::Running,
+    watched: agentops::Watched,
     logs: Option<Logs>,
     overlay: Option<Open>,
     /// Tells one opening from another: an answer that comes late must not fill what was opened after.
@@ -282,6 +285,21 @@ impl Handle {
         self.get(read).await.unwrap_or_default()
     }
 
+    /// What agents did, for the AgentOps tab.
+    pub async fn agent_events(&self) -> AgentEvents {
+        let current = self.get(|e| e.watched.current()).await.unwrap_or_default();
+        let events = tokio::task::spawn_blocking(|| phx_domain::agentops::read(&phx_domain::agentops::file())).await;
+        AgentEvents { events: events.unwrap_or_default(), current, team: phx_domain::team::load() }
+    }
+
+    /// Writes an agent of the team; the tab reads them again.
+    pub async fn save_role(&self, draft: phx_domain::team::Draft) -> Result<(), String> {
+        let saved = tokio::task::spawn_blocking(move || phx_domain::team::save(&draft)).await;
+        saved.map_err(|e| e.to_string())??;
+        self.run(|e| e.watched.count += 1);
+        Ok(())
+    }
+
     /// A picture sent in the chat.
     pub async fn picture(&self, id: String) -> Option<Arc<Image>> {
         self.get(move |e| e.pictures.all.iter().find(|(i, _)| *i == id).map(|(_, image)| image.clone())).await.ok()?
@@ -340,7 +358,7 @@ pub fn start(place: Place, folder: Option<PathBuf>) -> Handle {
 
 impl Engine {
     fn new(me: Handle, place: Place, folder: Option<PathBuf>) -> Self {
-        let _ = agents::seed().and_then(|()| flow_files::seed());
+        let _ = agents::seed().and_then(|()| flow_files::seed()).and_then(|()| phx_domain::team::seed());
         let settings = Settings::load();
         let left = Left::load(place);
         let mut folders: Vec<PathBuf> = vec![];
@@ -383,6 +401,7 @@ impl Engine {
             tickets: vec![],
             sessions: Default::default(),
             running_flows: Default::default(),
+            watched: Default::default(),
             logs: None,
             overlay: None,
             opened: 0,
@@ -402,6 +421,8 @@ impl Engine {
         }
         self.settle();
         let mut check = tokio::time::interval(CHECK_EVERY);
+        // After the computer slept, the rounds it missed are not made up: agents would seem to have worked all night.
+        check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut rounds: u32 = 0;
         let mut patch_at: Option<Instant> = None;
         loop {
@@ -433,6 +454,9 @@ impl Engine {
                     // Every hour.
                     if rounds.is_multiple_of(180) {
                         self.look_for_update();
+                    }
+                    if rounds > 0 {
+                        self.stop_late_agents(CHECK_EVERY);
                     }
                     rounds = rounds.wrapping_add(1);
                 }
@@ -507,6 +531,7 @@ impl Engine {
 
     /// What follows from the state as it is now, whatever changed it.
     fn settle(&mut self) {
+        self.end_lost_agents();
         self.move_queues();
         self.save_conversations();
         self.warn_economy();

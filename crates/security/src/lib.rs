@@ -4,6 +4,7 @@
 //! live attacker (layer 2) is a separate, gated path; this crate is the read-only half.
 pub mod audit;
 pub mod report;
+pub mod routes;
 pub mod scanners;
 
 pub use audit::{Event, run_audit};

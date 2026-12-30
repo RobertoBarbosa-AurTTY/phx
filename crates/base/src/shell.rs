@@ -33,19 +33,56 @@ pub fn path() -> &'static OsStr {
 
 /// A command in its own process group, which dies with the handle.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
-    let mut cmd = Command::new(program);
-    cmd.env("PATH", path()).kill_on_drop(true).process_group(0);
+    let mut cmd = Command::new(found(program.as_ref()));
+    cmd.env("PATH", path()).kill_on_drop(true);
+    alone(&mut cmd);
     cmd
 }
 
+/// Its own process group; on Windows, no console window of its own.
+fn alone(cmd: &mut Command) {
+    #[cfg(unix)]
+    cmd.process_group(0);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+}
+
+#[cfg(not(windows))]
+fn found(program: &OsStr) -> &OsStr {
+    program
+}
+
+/// `sh` is the one of Git for Windows, which is not in the PATH: only `git` is.
+#[cfg(windows)]
+fn found(program: &OsStr) -> &OsStr {
+    static SH: LazyLock<OsString> = LazyLock::new(|| {
+        let of_git = |dir: PathBuf| Some(dir.parent()?.join("bin/sh.exe")).filter(|sh| sh.is_file());
+        let git = std::env::split_paths(path()).filter(|dir| dir.join("git.exe").is_file());
+        git.filter_map(of_git).next().map_or_else(|| "sh".into(), PathBuf::into_os_string)
+    });
+    if program == "sh" { &SH } else { program }
+}
+
 /// Ends the whole group of a process started by [`command`]: a shell does not take its children along.
+#[cfg(unix)]
 pub async fn kill_group(pid: u32, signal: &str) {
     let _ = Command::new("kill").args([signal, "--", &format!("-{pid}")]).stderr(Stdio::null()).status().await;
 }
 
+/// Windows has no request to end that a program without a window hears: it is always made to.
+#[cfg(windows)]
+pub async fn kill_group(pid: u32, _signal: &str) {
+    let mut cmd = Command::new("taskkill");
+    cmd.args(["/T", "/F", "/PID", &pid.to_string()]).stdout(Stdio::null()).stderr(Stdio::null());
+    alone(&mut cmd);
+    let _ = cmd.status().await;
+}
+
 /// Runs a `!` line or a flow step with the user's shell; stdout and stderr together, the last 200,000 bytes.
 pub async fn run(line: &str, cwd: &Path, limit: Duration) -> Output {
-    let mut cmd = command(env::var("SHELL").unwrap_or_else(|| "sh".into()));
+    // On Windows `SHELL` is a path only Git's own programs understand.
+    let shell = env::var("SHELL").filter(|_| cfg!(unix)).unwrap_or_else(|| "sh".into());
+    let mut cmd = command(shell);
     cmd.arg("-c").arg(line).current_dir(cwd).envs(env::secrets());
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = match cmd.spawn() {
@@ -104,7 +141,8 @@ pub async fn output(program: &str, args: &[&str], cwd: Option<&Path>, limit: Dur
 /// Starts a desktop helper (notification, viewer) and forgets it. False when it is not installed.
 pub fn detach(program: &str, args: &[&str]) -> bool {
     let mut cmd = Command::new(program);
-    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    alone(&mut cmd);
     cmd.spawn().is_ok()
 }
 

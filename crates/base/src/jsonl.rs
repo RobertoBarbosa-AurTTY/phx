@@ -1,6 +1,7 @@
 //! Files with one JSON per line: only ever appended to, so a crash loses at most the last line.
 use serde::{Serialize, de::DeserializeOwned};
 use std::io::{self, Write};
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
@@ -17,7 +18,11 @@ pub fn append(file: &Path, row: &impl Serialize) -> io::Result<()> {
     let mut line = serde_json::to_vec(row)?;
     line.push(b'\n');
     // One write: two processes appending at once never mix their lines.
-    std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(file)?.write_all(&line)
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    options.open(file)?.write_all(&line)
 }
 
 #[cfg(test)]

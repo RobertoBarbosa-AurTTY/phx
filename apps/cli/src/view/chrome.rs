@@ -513,6 +513,7 @@ mod tests {
             deepseek: None,
             free: None,
             economy: false,
+            agent_events: 0,
             models: vec![],
             update: update.map(Into::into),
         };

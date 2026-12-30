@@ -3,7 +3,6 @@ use crate::keys::Key;
 use phx_domain::model::{ORCHESTRATOR, ORCHESTRATOR_OPUS};
 use phx_domain::session::PlanLimits;
 use serde::Serialize;
-use std::os::unix::fs::PermissionsExt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Group {
@@ -54,8 +53,13 @@ pub fn claude_name(model: &str) -> &str {
 }
 
 pub fn installed(program: &str) -> bool {
-    let runs = |m: std::fs::Metadata| m.is_file() && m.permissions().mode() & 0o111 != 0;
-    std::env::split_paths(phx_base::shell::path()).any(|dir| dir.join(program).metadata().is_ok_and(runs))
+    #[cfg(unix)]
+    let runs =
+        |m: std::fs::Metadata| m.is_file() && std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o111 != 0;
+    #[cfg(not(unix))]
+    let runs = |m: std::fs::Metadata| m.is_file();
+    let file = format!("{program}{}", std::env::consts::EXE_SUFFIX);
+    std::env::split_paths(phx_base::shell::path()).any(|dir| dir.join(&file).metadata().is_ok_and(runs))
 }
 
 /// Why it cannot be used now; `None`: it can.
