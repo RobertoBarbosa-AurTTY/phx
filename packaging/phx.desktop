@@ -2,7 +2,7 @@
 Type=Application
 Name=phx
 GenericName=AI chat
-Comment=Chat for Claude Code and other models, with a built-in security workbench
+Comment=Platform for vibe coding: architecture, screens, agents and security
 Exec=phx-desktop %U
 Icon=phx
 Terminal=false

@@ -2,7 +2,7 @@
 pkgname=phx
 pkgver=0.1.0
 pkgrel=1
-pkgdesc="Chat for Claude Code and other models (terminal + window), one Rust engine, with a security workbench"
+pkgdesc="Platform for vibe coding: architecture, screens, agents and security (terminal + window)"
 arch=('x86_64' 'aarch64')
 url="https://github.com/RobertoBarbosa-AurTTY/phx"
 license=('MIT')

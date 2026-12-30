@@ -1,9 +1,13 @@
 # phx (Phoenix A)
 
-A chat for Claude Code and other models, in a window (`phx-desktop`, Tauri) and in the terminal (`phx`),
-over one engine in Rust. This is the Rust version of `phoenix-a` (TypeScript): it reads and writes the same
-files, in the same formats, so one machine can run either.
+A powerful platform for vibe coding: from the idea to code that is built, tested and audited, with you deciding and the
+AI building. In a window (`phx-desktop`, Tauri) and in the terminal (`phx`), over one engine in Rust.
 
+- **Architecture.** Draw the parts of the project and how they connect, choose the technologies, and write the PRD, the
+  SPEC and the rules (`CLAUDE.md`) of the whole and of each part. The agents read it all before they write code.
+- **Studio.** Design the screens; the agent builds them as they were drawn.
+- **Agents.** Claude Code and other models work in your folder, in tabs, with permissions, tickets and undo.
+- **Memory and library.** What the agents remember, and your books, at hand for them and for you.
 - **Same engine, two faces.** The terminal and the window draw the same state from `crates/engine`; a feature
   that makes sense in both works in both.
 - **Security built in.** A read-only **audit** of a folder (`phx audit`) and a live **attacker** of a running
