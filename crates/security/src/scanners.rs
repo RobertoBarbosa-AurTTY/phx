@@ -58,6 +58,7 @@ pub struct Finding {
     pub severity: Severity,
     pub title: String,
     /// "app.js:5" for code, "lodash@4.17.4" for a dependency.
+    #[serde(rename = "where")]
     pub where_: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,

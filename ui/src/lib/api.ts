@@ -4,6 +4,7 @@ import type { Agent } from "./agents";
 import type { FileName, Files } from "./architecture";
 import type { Job, Staged } from "./books";
 import type { Conversation } from "./conversations";
+import type { AuditEvent } from "./audit";
 import type { Ask, Patch } from "./engine";
 import type { ContextMapData, Graph, MemoryMapData } from "./graph";
 import type { DayHistory } from "./history";
@@ -78,3 +79,11 @@ export const newProject = (name: string) => invoke<string>("new_project", { name
 // ---- voice
 type VoiceAsk = { op: "warm" } | { op: "stt"; audio: string } | { op: "tts"; text: string };
 export const voice = <T>(what: VoiceAsk) => invoke<T>("voice", { ask: what });
+
+// ---- security (layer 1 audit)
+/** Streams the read-only audit of a folder, event by event, until it resolves. */
+export function audit(folder: string, onEvent: (event: AuditEvent) => void) {
+  const events = new Channel<AuditEvent>();
+  events.onmessage = onEvent;
+  return invoke<void>("audit", { folder, events });
+}

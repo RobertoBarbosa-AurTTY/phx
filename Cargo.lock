@@ -3456,6 +3456,7 @@ dependencies = [
  "phx-domain",
  "phx-engine",
  "phx-pages",
+ "phx-security",
  "phx-usage",
  "serde",
  "serde_json",

@@ -115,13 +115,23 @@ fn measure(options: &[String]) -> ExitCode {
 /// Layer 1 of the security audit: the three read-only tools on a folder, as a readable report.
 /// `phx audit <folder>` prints it; `--json` ends with one JSON object; `--ndjson` streams a JSON event per line.
 fn scan(args: &[String]) -> ExitCode {
-    let mode = if args.iter().any(|a| a == "--ndjson") { "ndjson" } else if args.iter().any(|a| a == "--json") { "json" } else { "text" };
+    let mode = if args.iter().any(|a| a == "--ndjson") {
+        "ndjson"
+    } else if args.iter().any(|a| a == "--json") {
+        "json"
+    } else {
+        "text"
+    };
     let here = std::env::current_dir().unwrap_or_default();
-    let target = args.iter().find(|a| !a.starts_with("--")).map_or(here.clone(), |a| paths::resolve(&here, &paths::expand_home(a)));
+    let target = args
+        .iter()
+        .find(|a| !a.starts_with("--"))
+        .map_or(here.clone(), |a| paths::resolve(&here, &paths::expand_home(a)));
     let run = async {
         match mode {
             "ndjson" => {
-                phx_security::run_audit(&target, |e| println!("{}", serde_json::to_string(&e).unwrap_or_default())).await;
+                phx_security::run_audit(&target, |e| println!("{}", serde_json::to_string(&e).unwrap_or_default()))
+                    .await;
             }
             "json" => {
                 let mut events = vec![];

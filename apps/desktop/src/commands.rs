@@ -42,7 +42,21 @@ pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
         new_project,
         speak,
         update,
+        audit,
     ]
+}
+
+/// Layer 1 of the security audit: the three read-only tools on a folder, streamed event by event to the
+/// security tab, exactly as `phx audit <folder>` prints. It only reads the folder; the attacker is separate.
+#[tauri::command]
+async fn audit(folder: String, events: Channel<phx_security::Event>) -> Answer<()> {
+    let raw = folder.trim();
+    let dir = if raw.is_empty() { paths::home() } else { paths::resolve(&paths::home(), &paths::expand_home(raw)) };
+    phx_security::run_audit(&dir, |e| {
+        let _ = events.send(e);
+    })
+    .await;
+    Ok(())
 }
 
 /// Work that reads files leaves the window free.
