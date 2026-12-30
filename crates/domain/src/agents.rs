@@ -21,10 +21,11 @@ pub struct Agent {
     pub project: bool,
 }
 
-const SEEDS: [(&str, &str); 3] = [
+const SEEDS: [(&str, &str); 4] = [
     ("focus", include_str!("../seeds/focus.md")),
     ("analytical", include_str!("../seeds/analytical.md")),
     ("tutor", include_str!("../seeds/tutor.md")),
+    ("secaudit", include_str!("../seeds/secaudit.md")),
 ];
 
 pub fn folder() -> PathBuf {
