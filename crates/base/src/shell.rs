@@ -1,8 +1,9 @@
 //! Child processes: always with a limit of time, and never left behind.
-use crate::{env, text};
-use std::ffi::OsStr;
+use crate::{env, paths, text};
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::LazyLock;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
@@ -14,10 +15,26 @@ pub struct Output {
     pub code: i32,
 }
 
+/// Where programs are looked for. A window opened from the menu of the desktop does not get what the user's shell adds.
+pub fn path() -> &'static OsStr {
+    static PATH: LazyLock<OsString> = LazyLock::new(|| {
+        let given = std::env::var_os("PATH").unwrap_or_default();
+        let mut all: Vec<PathBuf> = std::env::split_paths(&given).collect();
+        for folder in [".local/bin", ".bun/bin", ".cargo/bin", ".npm-global/bin"] {
+            let folder = paths::home().join(folder);
+            if folder.is_dir() && !all.contains(&folder) {
+                all.push(folder);
+            }
+        }
+        std::env::join_paths(all).unwrap_or(given)
+    });
+    &PATH
+}
+
 /// A command in its own process group, which dies with the handle.
 pub fn command(program: impl AsRef<OsStr>) -> Command {
     let mut cmd = Command::new(program);
-    cmd.kill_on_drop(true).process_group(0);
+    cmd.env("PATH", path()).kill_on_drop(true).process_group(0);
     cmd
 }
 

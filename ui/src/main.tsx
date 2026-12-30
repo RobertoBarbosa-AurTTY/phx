@@ -1,0 +1,27 @@
+import "@fontsource-variable/jetbrains-mono";
+import "./styles.css";
+import { useEffect } from "react";
+import { createRoot } from "react-dom/client";
+import { ArchitecturePage } from "@/components/architecture/architecture";
+import { MemoryPage } from "@/components/memory-page";
+import { Shell } from "@/components/shell";
+import { StudioPage } from "@/components/studio/studio";
+import { Pages } from "@/lib/router";
+
+const PAGES = { "/": Shell, "/memory": MemoryPage, "/architecture": ArchitecturePage, "/studio": StudioPage };
+
+/** A file dropped outside the places that take one must not replace the page. */
+function App() {
+  useEffect(() => {
+    const ignore = (e: DragEvent) => e.preventDefault();
+    window.addEventListener("dragover", ignore);
+    window.addEventListener("drop", ignore);
+    return () => {
+      window.removeEventListener("dragover", ignore);
+      window.removeEventListener("drop", ignore);
+    };
+  }, []);
+  return <Pages pages={PAGES} />;
+}
+
+createRoot(document.getElementById("root")!).render(<App />);

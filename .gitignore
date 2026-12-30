@@ -6,3 +6,9 @@ node_modules
 *.pkg.tar.zst
 .venv
 __pycache__
+/ui/dist-tools
+/ui/public/m3
+/studio/out
+/studio/.next
+*.tsbuildinfo
+/apps/desktop/gen

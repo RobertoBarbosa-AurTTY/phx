@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Opens phx-desktop on a screen of its own, with a home of its own and the stand-in for `claude`, to drive it and take
+# pictures. Sourced by the scripts beside it. Needs Xvfb, xdotool and ImageMagick.
+set -euo pipefail
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+app="${PHX_DESKTOP:-$repo/target/debug/phx-desktop}"
+home="$(mktemp -d)"
+mkdir -p "$home/bin" "$home/projects/demo" "$home/run"
+chmod 700 "$home/run"
+ln -s "$repo/crates/engine/tests/fake_claude.py" "$home/bin/claude"
+export DISPLAY=":$((90 + RANDOM % 900))"
+Xvfb "$DISPLAY" -screen 0 1280x820x24 >/dev/null 2>&1 &
+xvfb=$!
+trap 'kill "${phx:-$xvfb}" "$xvfb" 2>/dev/null || true; wait 2>/dev/null || true; rm -rf "$home"' EXIT
+sleep 0.5
+
+start() {
+  env -i PATH="$home/bin:/usr/bin:/bin" HOME="$home" DISPLAY="$DISPLAY" XDG_RUNTIME_DIR="$home/run" LANG=C.UTF-8 \
+    PHX_NO_NOTIFY=1 FAKE_LOG="$home/fake.log" GDK_BACKEND=x11 WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 \
+    LIBGL_ALWAYS_SOFTWARE=1 GIO_USE_VFS=local DBUS_SESSION_BUS_ADDRESS=disabled: "$app" "$home/projects/demo" >"$home/log" 2>&1 &
+  phx=$!
+  window="$(timeout 20 xdotool search --sync --onlyvisible --name '^Phoenix$' | tail -n 1)"
+  xdotool windowmove "$window" 0 0 windowsize "$window" 1280 820 windowfocus "$window"
+  sleep 1.5
+}
+keys() { xdotool key --clearmodifiers "$@"; sleep 0.3; }
+say() { xdotool type --delay 8 "$1"; keys Return; }
+click() { xdotool mousemove "$1" "$2" click 1; sleep 0.4; }
+picture() { import -window root "$1"; }
+# Waits for a line in what the stand-in received.
+heard() { timeout 15 sh -c 'until grep -qF "$1" "$2" 2>/dev/null; do sleep 0.1; done' _ "$1" "$home/fake.log"; }

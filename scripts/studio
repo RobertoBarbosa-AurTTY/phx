@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Builds the studio (studio/) into ui/public/m3. Needed once, and after changing the studio.
+set -euo pipefail
+cd "$(dirname "$0")/../studio"
+[ -d node_modules ] || npm ci --ignore-scripts --no-audit --no-fund
+NEXT_PUBLIC_BASE_PATH=/m3 NEXT_TELEMETRY_DISABLED=1 npm run build
+rm -rf ../ui/public/m3
+mkdir -p ../ui/public
+cp -r out ../ui/public/m3
+# What only Next's own server reads.
+find ../ui/public/m3 -name '*.txt' -path '*__next*' -delete

@@ -54,9 +54,8 @@ pub fn claude_name(model: &str) -> &str {
 }
 
 pub fn installed(program: &str) -> bool {
-    let path = std::env::var_os("PATH").unwrap_or_default();
     let runs = |m: std::fs::Metadata| m.is_file() && m.permissions().mode() & 0o111 != 0;
-    std::env::split_paths(&path).any(|dir| dir.join(program).metadata().is_ok_and(runs))
+    std::env::split_paths(phx_base::shell::path()).any(|dir| dir.join(program).metadata().is_ok_and(runs))
 }
 
 /// Why it cannot be used now; `None`: it can.

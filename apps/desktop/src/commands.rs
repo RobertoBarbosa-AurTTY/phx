@@ -1,0 +1,370 @@
+//! What the page may ask (`ui/src/lib/api.ts`). Each fails with the sentence the page shows.
+use chrono::Utc;
+use phx_base::{files, paths};
+use phx_domain::tickets::{self, Status, Ticket};
+use phx_engine::wire::{Ask, Patch};
+use phx_engine::{AgentFile, Handle};
+use phx_pages::{architecture, archive, books, context_map, knowledge_map, library, memory_map, voice};
+use phx_usage::{dashboard, today};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::cmp::Reverse;
+use std::path::PathBuf;
+use tauri::ipc::{Channel, InvokeBody, Request};
+use tauri::State;
+
+type Answer<T> = Result<T, String>;
+
+pub fn all() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+    tauri::generate_handler![
+        ask,
+        connect,
+        leave,
+        find_files,
+        agents,
+        conversations,
+        change_conversation,
+        usage,
+        day,
+        map,
+        open_memory,
+        save_memory,
+        delete_memory,
+        list_books,
+        book_toc,
+        book_text,
+        search_books,
+        book_jobs,
+        ask_books,
+        stage_book,
+        project,
+        save_project,
+        new_project,
+        speak,
+    ]
+}
+
+/// Work that reads files leaves the window free.
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Answer<T> {
+    tauri::async_runtime::spawn_blocking(work).await.map_err(|_| "phx failed here: see its log.".into())
+}
+
+// ---- the engine
+
+#[tauri::command]
+async fn ask(engine: State<'_, Handle>, ask: Ask) -> Answer<()> {
+    engine.ask(ask).await
+}
+
+#[tauri::command]
+async fn connect(engine: State<'_, Handle>, client: String, patches: Channel<Patch>) -> Answer<()> {
+    let mut from = engine.connect(client);
+    tauri::async_runtime::spawn(async move {
+        while let Some(patch) = from.recv().await {
+            if patches.send(patch).is_err() {
+                return;
+            }
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+async fn leave(engine: State<'_, Handle>, client: String) -> Answer<()> {
+    engine.leave(client);
+    Ok(())
+}
+
+#[tauri::command(rename = "files")]
+async fn find_files(engine: State<'_, Handle>, query: String) -> Answer<Vec<String>> {
+    Ok(engine.files(&query).await)
+}
+
+#[tauri::command]
+async fn agents(engine: State<'_, Handle>) -> Answer<Vec<AgentFile>> {
+    Ok(engine.agents().await)
+}
+
+#[derive(Serialize)]
+struct Listed {
+    id: String,
+    agent: &'static str,
+    title: String,
+    ago: String,
+    archived: bool,
+    /// Of another folder than the one in use.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    snippet: Option<String>,
+}
+
+fn ago(ms: i64) -> String {
+    match (Utc::now().timestamp_millis() - ms) / 60_000 {
+        ..1 => "now".into(),
+        m @ 1..60 => format!("{m}m"),
+        m @ 60..1440 => format!("{}h", m / 60),
+        m @ 1440..10_080 => format!("{}d", m / 1440),
+        m => format!("{}w", m / 10_080),
+    }
+}
+
+#[tauri::command]
+async fn conversations(engine: State<'_, Handle>, query: String) -> Answer<Vec<Listed>> {
+    let found = engine.conversations(query.trim().into()).await;
+    let archive = archive::read();
+    let folder = |cwd: &PathBuf| {
+        let name = if *cwd == paths::home() { "~".into() } else { paths::base_name(cwd) };
+        (*cwd != found.cwd).then_some(name)
+    };
+    let row = |c: &phx_engine::SavedConversation| Listed {
+        id: c.id.clone(),
+        agent: c.agent,
+        title: c.title.clone(),
+        ago: ago(c.mtime),
+        archived: archive.contains_key(&c.id),
+        folder: folder(&c.cwd),
+        snippet: c.snippet.clone(),
+    };
+    Ok(found.list.iter().map(row).collect())
+}
+
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Change {
+    Archive,
+    Unarchive,
+    Delete,
+}
+
+#[tauri::command]
+async fn change_conversation(engine: State<'_, Handle>, id: String, change: Change) -> Answer<()> {
+    if change == Change::Delete {
+        engine.trash_conversation(id.clone()).await?;
+    }
+    archive::set(&id, change == Change::Archive).map_err(|e| format!("Could not change the conversation: {e}"))
+}
+
+#[tauri::command]
+async fn usage() -> Answer<dashboard::Dashboard> {
+    blocking(dashboard::read).await
+}
+
+#[derive(Serialize)]
+struct Closed {
+    id: u32,
+    title: String,
+    status: Status,
+    closed: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    minutes: Option<i64>,
+    scope: String,
+    result: String,
+}
+
+#[derive(Serialize)]
+struct Stats {
+    delivered: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    median: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    average: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct Day {
+    #[serde(flatten)]
+    today: today::Today,
+    project: String,
+    /// Newest first.
+    tickets: Vec<Closed>,
+    stats: Stats,
+}
+
+/// Today's requests, and the closed tickets of the project in use.
+#[tauri::command(rename = "today")]
+async fn day(engine: State<'_, Handle>) -> Answer<Day> {
+    let project = paths::base_name(&engine.folder().await);
+    let read = move || {
+        let mut closed = tickets::list(&tickets::folder(), Some(&project));
+        closed.retain(|t| t.status != Status::Open);
+        let when = |t: &Ticket| t.delivered.clone().unwrap_or_else(|| t.updated.clone());
+        closed.sort_by_key(|t| Reverse(when(t)));
+        let tickets::Stats { delivered, median, average } = tickets::stats(&closed);
+        let row = |t: &Ticket| Closed {
+            id: t.id,
+            title: t.title.clone(),
+            status: t.status,
+            closed: tickets::short_when(&when(t)),
+            minutes: t.minutes,
+            scope: t.scope.clone(),
+            result: t.result.clone(),
+        };
+        let tickets = closed.iter().map(row).collect();
+        Day { today: today::read(), project, tickets, stats: Stats { delivered, median, average } }
+    };
+    blocking(read).await
+}
+
+// ---- memory
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum MapName {
+    Knowledge,
+    Memory,
+    Context,
+}
+
+#[tauri::command]
+async fn map(name: MapName) -> Answer<Value> {
+    let failed = |e: serde_json::Error| e.to_string();
+    match name {
+        MapName::Knowledge => Ok(knowledge_map::read().await?.as_ref().clone()),
+        MapName::Memory => blocking(|| serde_json::to_value(memory_map::read())).await?.map_err(failed),
+        MapName::Context => blocking(|| serde_json::to_value(&*context_map::read())).await?.map_err(failed),
+    }
+}
+
+#[tauri::command]
+async fn open_memory(path: String) -> Answer<memory_map::NoteFile> {
+    blocking(move || memory_map::open(&path)).await?
+}
+
+#[tauri::command]
+async fn save_memory(path: String, text: String, opened: f64) -> Answer<()> {
+    blocking(move || memory_map::save(&path, &text, opened)).await?
+}
+
+#[tauri::command]
+async fn delete_memory(path: String) -> Answer<()> {
+    memory_map::trash(&path).await
+}
+
+// ---- the library
+
+#[tauri::command(rename = "books")]
+async fn list_books() -> Answer<Vec<library::Book>> {
+    blocking(library::books).await?
+}
+
+#[tauri::command]
+async fn book_toc(slug: String) -> Answer<Vec<library::Heading>> {
+    library::toc(&slug).await
+}
+
+#[tauri::command]
+async fn book_text(slug: String, page: u32) -> Answer<String> {
+    blocking(move || library::text(&slug, page)).await?
+}
+
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum SearchMode {
+    Words,
+    Meaning,
+}
+
+#[tauri::command]
+async fn search_books(query: String, mode: SearchMode, book: Option<String>) -> Answer<Vec<library::Passage>> {
+    let query: String = query.trim().chars().take(300).collect();
+    if mode == SearchMode::Meaning {
+        return library::search_meaning(&query, book.as_deref()).await;
+    }
+    blocking(move || library::search_words(&query, book.as_deref())).await?
+}
+
+#[tauri::command]
+async fn book_jobs() -> Answer<Vec<books::Job>> {
+    blocking(books::jobs).await
+}
+
+#[tauri::command]
+async fn ask_books(ask: books::Ask) -> Answer<Vec<books::Job>> {
+    books::ask(ask)?;
+    blocking(books::jobs).await
+}
+
+/// The bytes of a PDF, with its name in a header.
+#[tauri::command]
+async fn stage_book(request: Request<'_>) -> Answer<books::Staged> {
+    let name = request.headers().get("name").and_then(|n| n.to_str().ok()).unwrap_or("livro.pdf");
+    let name = percent_encoding::percent_decode_str(name).decode_utf8_lossy().into_owned();
+    let InvokeBody::Raw(data) = request.body() else { return Err("Esse arquivo não é um PDF.".into()) };
+    books::stage(data.clone(), &name).await
+}
+
+// ---- the architecture of a project
+
+/// The folder of a tab, as the page knows it (`~/x`). No other can be read or written.
+async fn open_folder(engine: &Handle, cwd: &str) -> Answer<PathBuf> {
+    let dir = paths::resolve(&paths::home(), &paths::expand_home(cwd));
+    let open = engine.folders().await.contains(&dir) && dir.is_dir();
+    if open { Ok(dir) } else { Err("This folder is not open in phx.".into()) }
+}
+
+/// The guide and the checker, written where the agents can run them.
+fn write_tools() -> std::io::Result<PathBuf> {
+    const TOOLS: [(&str, &str); 3] = [
+        ("guide.md", include_str!("../../../ui/tools/guide.md")),
+        ("screens.md", include_str!("../../../studio/public/agent.md")),
+        ("architecture.cjs", include_str!("../../../ui/dist-tools/architecture.cjs")),
+    ];
+    let folder = paths::data().join("architecture");
+    for (name, text) in TOOLS {
+        let file = folder.join(name);
+        if std::fs::read_to_string(&file).is_ok_and(|now| now == text) {
+            continue;
+        }
+        files::write(&file, text)?;
+    }
+    Ok(folder)
+}
+
+#[tauri::command]
+async fn project(engine: State<'_, Handle>, cwd: String) -> Answer<architecture::Project> {
+    let dir = open_folder(&engine, &cwd).await?;
+    let tools = write_tools().map_err(|e| format!("Could not write the tools of the agents: {e}"))?;
+    blocking(move || architecture::read(&dir, tools)).await?
+}
+
+#[tauri::command]
+async fn save_project(
+    engine: State<'_, Handle>,
+    cwd: String,
+    name: architecture::Name,
+    text: String,
+    seen: f64,
+    generated: Option<String>,
+) -> Answer<f64> {
+    let dir = open_folder(&engine, &cwd).await?;
+    blocking(move || architecture::save(&dir, name, &text, seen, generated.as_deref())).await?
+}
+
+#[tauri::command]
+async fn new_project(name: String) -> Answer<PathBuf> {
+    architecture::new_folder(&name)
+}
+
+// ---- the voice
+
+#[tauri::command(rename = "voice")]
+async fn speak(ask: voice::Ask) -> Answer<Value> {
+    voice::ask(ask).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn how_long_ago() {
+        let before = |minutes: i64| ago(phx_base::format::now_ms() - minutes * 60_000);
+        assert_eq!([0, 5, 90, 3000, 30_000].map(before), ["now", "5m", "1h", "2d", "2w"]);
+    }
+
+    #[test]
+    fn the_checker_of_the_agents_is_inside() {
+        assert!(include_str!("../../../ui/dist-tools/architecture.cjs").contains("All ok."));
+    }
+}

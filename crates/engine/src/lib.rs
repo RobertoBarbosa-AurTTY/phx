@@ -198,6 +198,19 @@ impl Handle {
         self.get(|e| e.tabs.iter().map(|t| t.cwd.clone()).collect()).await.unwrap_or_default()
     }
 
+    /// The folder in use.
+    pub async fn folder(&self) -> PathBuf {
+        self.get(|e| e.tab().cwd.clone()).await.unwrap_or_default()
+    }
+
+    pub fn open_folder(&self, folder: PathBuf) {
+        self.run(move |e| {
+            if let Err(why) = e.open_tab(&folder.to_string_lossy(), false) {
+                e.error(why);
+            }
+        });
+    }
+
     /// Files of the folder in use, for `@`: names that start with it first, then the shorter ones.
     pub async fn files(&self, query: &str) -> Vec<String> {
         let Some(cwd) = self.get(|e| e.tab().cwd.clone()).await else { return vec![] };

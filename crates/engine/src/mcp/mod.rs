@@ -9,10 +9,27 @@ use phx_base::paths;
 use phx_domain::session::Input;
 use serde_json::{Value, json};
 use std::path::Path;
+use std::process::ExitCode;
 use std::sync::Arc;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::Mutex;
 use tokio::task::JoinSet;
+
+/// `phx mcp <name>`: serves until its input closes.
+pub fn main(name: &str) -> ExitCode {
+    let Some(server) = Server::parse(name) else {
+        eprintln!("phx has no MCP server called {name}");
+        return ExitCode::FAILURE;
+    };
+    let served = tokio::runtime::Runtime::new().map_err(Into::into).and_then(|runtime| runtime.block_on(server.serve()));
+    match served {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("phx mcp {name}: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Server {

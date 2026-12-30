@@ -4,7 +4,7 @@ use crate::settings::{EFFORTS, Place};
 use crate::wire::Ask;
 use crate::{Engine, Refused, plan, saved_conversations};
 use chrono::Local;
-use phx_base::{format, shell};
+use phx_base::{format, jsonl, paths, shell};
 use phx_domain::state::{Mode, Picture, Queued};
 use phx_domain::{flows, model, notes, redact, work};
 use phx_models::{deepseek, grok, keys::Key};
@@ -298,11 +298,25 @@ impl Engine {
             "sync" => self.sync_command(arg),
             "spending" => self.spending(arg),
             "trace" => self.trace(arg),
+            "learning" if arg.split_whitespace().next() == Some("mark") => self.mark_learning(arg),
             "usage" => self.usage(),
             "balance" | "cost" if model::is_deepseek(self.tab().model_name()) => self.deepseek_report(),
             _ => return FRONT.contains(&name),
         }
         true
+    }
+
+    /// `/learning mark <text>`: what changed, on the curve of the learning panel.
+    fn mark_learning(&mut self, arg: &str) {
+        let text = arg.split_whitespace().skip(1).collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            return self.error("use: /learning mark <what changed> (e.g. /learning mark new book on RAG)");
+        }
+        let row = serde_json::json!({"at": chrono::Utc::now().to_rfc3339(), "text": text});
+        match jsonl::append(&paths::state().join("learning-events.jsonl"), &row) {
+            Ok(()) => self.info(format!("marked on the learning curve: {text}")),
+            Err(e) => self.error(format!("could not mark it: {e}")),
+        }
     }
 
     fn open_agents(&mut self) {
