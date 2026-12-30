@@ -20,12 +20,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      # First: the window carries the page and the tools of the agents, and does not compile without them.
+      - name: The window's page
+        run: |
+          (cd ui && npm ci --ignore-scripts --no-audit --no-fund)
+          scripts/studio
+          (cd ui && npm test && npm run build && npm run tools)
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets
       - name: Tests
         run: cargo test --workspace
-      - name: The window's page
-        run: |
-          (cd ui && npm ci --ignore-scripts --no-audit --no-fund && npm test && npm run build)
