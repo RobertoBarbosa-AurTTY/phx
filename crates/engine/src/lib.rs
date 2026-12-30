@@ -161,14 +161,32 @@ impl Handle {
         let _ = self.0.send(Box::new(job));
     }
 
-    async fn get<T: Send + 'static>(&self, job: impl FnOnce(&mut Engine) -> T + Send + 'static) -> Option<T> {
+    /// Asked at once, and answered when awaited.
+    fn get<T: Send + 'static>(&self, job: impl FnOnce(&mut Engine) -> T + Send + 'static) -> oneshot::Receiver<T> {
         let (tx, rx) = oneshot::channel();
         self.run(move |e| drop(tx.send(job(e))));
-        rx.await.ok()
+        rx
     }
 
-    pub async fn ask(&self, ask: Ask) -> Result<(), Refused> {
-        self.get(|e| e.ask(ask)).await.unwrap_or_else(|| Err("phx is closing".into()))
+    /// Goes out in the order of the calls, not of the awaits.
+    pub fn ask(&self, ask: Ask) -> impl Future<Output = Result<(), Refused>> + Send + use<> {
+        let answer = self.get(|e| e.ask(ask));
+        async { answer.await.unwrap_or_else(|_| Err("phx is closing".into())) }
+    }
+
+    /// Asks, and lets the chat say why when it is refused.
+    pub fn tell(&self, ask: Ask) {
+        self.run(|e| {
+            if let Err(why) = e.ask(ask) {
+                e.error(why);
+            }
+        });
+    }
+
+    /// A line of the front-end in the chat.
+    pub fn notice(&self, text: impl Into<String>, error: bool) {
+        let text = text.into();
+        self.run(move |e| if error { e.error(text) } else { e.info(text) });
     }
 
     /// Starts sending patches to a front-end; the first has everything.
@@ -189,7 +207,7 @@ impl Handle {
 
     /// Ends the programs and the engine.
     pub async fn close(&self) {
-        let Some(gone) = self.get(Engine::stop_all).await else { return };
+        let Ok(gone) = self.get(Engine::stop_all).await else { return };
         let _ = tokio::time::timeout(Duration::from_secs(3), gone).await;
     }
 
@@ -213,7 +231,7 @@ impl Handle {
 
     /// Files of the folder in use, for `@`: names that start with it first, then the shorter ones.
     pub async fn files(&self, query: &str) -> Vec<String> {
-        let Some(cwd) = self.get(|e| e.tab().cwd.clone()).await else { return vec![] };
+        let Ok(cwd) = self.get(|e| e.tab().cwd.clone()).await else { return vec![] };
         let wanted = query.to_lowercase();
         let mut found = shell::project_files(&cwd).await;
         found.retain(|f| f.to_lowercase().contains(&wanted));
@@ -243,7 +261,7 @@ impl Handle {
             let log = e.logs.as_ref()?;
             Some(log.excerpt(log.lines.iter().position(|l| l.id == line)?))
         };
-        self.get(read).await?
+        self.get(read).await.ok()?
     }
 
     pub async fn agents(&self) -> Vec<AgentFile> {
@@ -266,12 +284,12 @@ impl Handle {
 
     /// A picture sent in the chat.
     pub async fn picture(&self, id: String) -> Option<Arc<Image>> {
-        self.get(move |e| e.pictures.all.iter().find(|(i, _)| *i == id).map(|(_, image)| image.clone())).await?
+        self.get(move |e| e.pictures.all.iter().find(|(i, _)| *i == id).map(|(_, image)| image.clone())).await.ok()?
     }
 
     /// The image file an answer shows, relative to the folder in use or to the session's own.
     pub async fn image_file(&self, src: String) -> Option<PathBuf> {
-        self.get(move |e| workspace::image_file(&src, e.tab())).await?
+        self.get(move |e| workspace::image_file(&src, e.tab())).await.ok()?
     }
 
     /// Sends a saved conversation to the trash, with all that is kept of it.

@@ -29,6 +29,23 @@ pub(crate) enum Purpose {
     Model,
 }
 
+impl Purpose {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::NewTab(_) => "new tab",
+            Self::Secret(_) => "secret",
+            Self::Key(Key::Deepseek, _) => "DeepSeek",
+            Self::Key(..) => "SandBase",
+            Self::NewFlow => "new flow",
+            Self::NewTicket => "new ticket",
+            Self::NewNote => "new note",
+            Self::NewAgent => "new agent",
+            Self::TicketResult(..) => "ticket",
+            Self::Model => "model",
+        }
+    }
+}
+
 /// Where a file was opened from, which is where closing it goes back to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Back {

@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# The suggestions, the palette and the panels of the terminal.
+# shellcheck source=e2e/terminal
+source "$(dirname "$0")/terminal"
+start
+
+step "suggestions and the palette"
+type_ "/hel"
+see "keyboard shortcuts"
+keys Enter
+see "Any key closes."
+keys x
+keys C-k
+type_ "sidebar"
+see "Hide sidebar"
+keys Enter
+gone "HISTORY"
+keys C-b
+see "HISTORY"
+
+step "notes"
+keys C-p
+see "no notes yet"
+keys n
+see "Note title"
+type_ "ideas"
+keys Enter
+see "note · ideas"
+type_ "one line"
+keys Escape
+see "⏎ open"
+keys Escape
+
+step "history and tickets"
+keys C-h
+see "today's history"
+keys Escape
+type_ "/tickets"
+keys Enter
+see "No open tickets"
+keys n
+type_ "first ticket"
+keys Enter
+see "first ticket.md"
+keys Escape
+see "delivery time"
+keys d
+keys Enter
+keys Tab
+see "1 done"
+keys Escape
+
+
+step "a conversation is deleted only after asking"
+say "to be deleted"
+see "answer: to be deleted"
+click "✕ │"
+see "delete?"
+keys n
+see "to be deleted"
+echo "terminal, panels: ok"

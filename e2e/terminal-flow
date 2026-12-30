@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# What a person does in the terminal, from the first message to closing and coming back.
+# shellcheck source=e2e/terminal
+source "$(dirname "$0")/terminal"
+start
+
+step "a message and its answer"
+say "hello there"
+see "answer: hello there"
+
+step "what is written during an answer waits, and goes in order"
+say "#slow one"
+say "two"
+see "(queued)"
+see "answer: two"
+
+step "esc stops the answer"
+say "#forever"
+see "word20"
+keys Escape
+heard '"control": "interrupt"'
+
+step "permission: denied, allowed, and a push that always asks"
+say "#perm no"
+see "Allow this command?"
+keys n
+see "denied"
+say "#perm yes"
+see "Allow this command?"
+click "[y] yes"
+heard '"permission": "allow"'
+gone "Allow this command?"
+say "#push"
+see "asked every time"
+gone "always this session"
+keys y
+gone "asked every time"
+
+step "a block of code is edited in the chat"
+keys C-n
+see "to start"
+say "#code"
+see "const a = 1"
+click "edit"
+see "editing js block"
+keys End
+type_ "23"
+keys C-s
+gone "editing js block"
+see "const a = 123"
+
+step "a long paste becomes a mark, and goes whole"
+mux set-buffer "$(seq 1 12)"
+mux paste-buffer -p
+see "[pasted #1 · 12 lines]"
+keys Enter
+heard '11\n12'
+
+step "closing and opening brings the conversation back"
+keys C-q
+see "ended 0"
+mux kill-server
+open
+see "12 lines"
+say "go on"
+see "answer: go on"
+heard '"--resume"'
+test ! -s "$home/errors" || { cat "$home/errors"; exit 1; }
+echo "terminal: ok"

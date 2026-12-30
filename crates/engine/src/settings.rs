@@ -126,6 +126,15 @@ fn change<'a>(file: &Path, values: impl Iterator<Item = (&'a str, Value)>) -> io
     files::write(file, serde_json::to_vec_pretty(&all)?)
 }
 
+/// Whether the terminal shows its side panel.
+pub fn sidebar() -> bool {
+    read(&Place::Terminal.file()).and_then(|all| all.get("sidebar")?.as_bool()).unwrap_or(true)
+}
+
+pub fn save_sidebar(shown: bool) -> io::Result<()> {
+    change(&Place::Terminal.file(), [("sidebar", json!(shown))].into_iter())
+}
+
 /// What a front-end finds again when it opens.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Left {

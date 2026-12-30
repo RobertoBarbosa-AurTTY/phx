@@ -74,7 +74,7 @@ pub fn unavailable(group: Group) -> Option<&'static str> {
 }
 
 /// Share of the week from which DeepClaude hands work to DeepSeek, so that the rest of the week lasts longer.
-const ECONOMY_AT: f64 = 0.7;
+pub const ECONOMY_AT: f64 = 0.7;
 
 pub fn economy(limits: Option<&PlanLimits>, now_ms: i64) -> bool {
     let live = limits.filter(|l| l.week_resets.is_none_or(|at| at * 1000 > now_ms));

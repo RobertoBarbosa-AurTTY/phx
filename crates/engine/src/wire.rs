@@ -183,6 +183,8 @@ pub struct FlowRow {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct NoteRow {
     pub title: String,
+    /// `17/12 14:05`.
+    pub changed: String,
 }
 
 /// What is open over the chat.
@@ -190,6 +192,8 @@ pub struct NoteRow {
 #[serde(tag = "kind", rename_all = "lowercase", rename_all_fields = "camelCase")]
 pub enum Overlay {
     Prompt {
+        /// What it is about, in a word or two.
+        name: &'static str,
         title: String,
         secret: bool,
         value: String,

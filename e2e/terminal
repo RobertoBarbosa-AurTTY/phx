@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Opens phx in a tmux of its own, with a home of its own and the stand-in for `claude`, to drive it and read its screen.
+# Sourced by the scripts beside it. Needs tmux.
+set -euo pipefail
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+app="${PHX:-$repo/target/debug/phx}"
+# Not in /tmp: phx leaves the conversations of there out of the history.
+home="$(mktemp -d /var/tmp/phx-e2e.XXXXXX)"
+mkdir -p "$home/bin" "$home/projects/demo"
+ln -s "$repo/crates/engine/tests/fake_claude.py" "$home/bin/claude"
+mux() { tmux -S "$home/tmux" -f /dev/null "$@"; }
+trap 'mux kill-server 2>/dev/null || true; rm -rf "$home"' EXIT
+
+# start [columns rows]
+start() {
+  open "$@"
+  see "to start"
+}
+open() {
+  mux new-session -d -x "${1:-120}" -y "${2:-40}" "env -i PATH='$home/bin:/usr/bin:/bin' HOME='$home' TERM=tmux-256color \
+    COLORTERM=truecolor LANG=C.UTF-8 PHX_NO_NOTIFY=1 FAKE_LOG='$home/fake.log' PHX_PLAIN_ICONS=${plain:-} \
+    '$app' '$home/projects/demo' 2>'$home/errors'; echo ended \$?; sleep 60"
+}
+keys() { mux send-keys "$@"; sleep 0.15; }
+type_() { mux send-keys -l "$1"; sleep 0.15; }
+say() { type_ "$1"; keys Enter; }
+screen() { mux capture-pane -p; }
+# Waits for a text on the screen; without it, shows the screen and fails.
+see() {
+  for _ in $(seq 100); do
+    if screen | grep -qF -- "$1"; then return; fi
+    sleep 0.1
+  done
+  echo "not seen: $1"; screen; cat "$home/errors"
+  return 1
+}
+# Waits for a line in what the stand-in received.
+heard() { timeout 15 sh -c 'until grep -qF -- "$1" "$2" 2>/dev/null; do sleep 0.1; done' _ "$1" "$home/fake.log"; }
+# Clicks the first place where a text is; the mouse goes as the terminal would send it.
+click() {
+  local at y x
+  at="$(screen | grep -nF -m1 -- "$1")" || { echo "nothing to click: $1"; screen; return 1; }
+  y="${at%%:*}" at="${at#*:}"
+  at="${at%%"$1"*}" x=$((${#at} + 1))
+  type_ $'\e[<0;'"$x;$y"'M'
+  type_ $'\e[<0;'"$x;$y"'m'
+}
+gone() {
+  for _ in $(seq 50); do
+    if ! screen | grep -qF -- "$1"; then return; fi
+    sleep 0.1
+  done
+  echo "still there: $1"; screen
+  return 1
+}
+step() { echo "· $1"; }

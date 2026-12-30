@@ -139,7 +139,7 @@ impl Engine {
             Open::Prompt { purpose, title, value, error } => {
                 let secret = matches!(purpose, Purpose::Secret(_) | Purpose::Key(..));
                 let value = if secret { String::new() } else { value.clone() };
-                Overlay::Prompt { title: title.clone(), secret, value, error: error.clone() }
+                Overlay::Prompt { name: purpose.name(), title: title.clone(), secret, value, error: error.clone() }
             }
             Open::File(f) => Overlay::File {
                 label: f.label.clone(),
@@ -166,7 +166,11 @@ impl Engine {
                 Overlay::Flows { list: self.flows.iter().map(row).collect() }
             }
             Open::Notes(notes) => {
-                Overlay::Notes { list: notes.iter().map(|n| NoteRow { title: n.title.clone() }).collect() }
+                let row = |n: &phx_domain::notes::Note| {
+                    let at: chrono::DateTime<chrono::Local> = n.modified.into();
+                    NoteRow { title: n.title.clone(), changed: at.format("%d/%m %H:%M").to_string() }
+                };
+                Overlay::Notes { list: notes.iter().map(row).collect() }
             }
             Open::Usage { text, error } => Overlay::Usage { text: text.clone(), error: error.clone() },
             Open::Report { title, text } => Overlay::Report { title: title.clone(), text: text.clone() },

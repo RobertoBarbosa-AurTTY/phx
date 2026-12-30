@@ -400,7 +400,7 @@ fn answer(parts: &[&Block], blocks: &[Arc<Block>], ctx: &Ctx, aside: bool) -> Ve
     let inner = ctx.cols(ctx.cols - PAD * 2);
     let mut content: Vec<Row> = vec![];
     let mut before = "";
-    let mut add = |content: &mut Vec<Row>, before: &mut &str, b: &Block, ctx: &Ctx| {
+    let add = |content: &mut Vec<Row>, before: &mut &str, b: &Block, ctx: &Ctx| {
         let kind = if matches!(b, Block::Tool(_)) { "tool" } else { "text" };
         if !content.is_empty() && (kind != *before || *before == "diff") {
             content.push(blank());

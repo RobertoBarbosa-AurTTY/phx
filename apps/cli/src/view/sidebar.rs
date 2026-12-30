@@ -3,7 +3,8 @@ use crate::icons::I;
 use crate::text::{Row, Seg, blank, fit, ink, left, one_line, row, seg, width, width_of};
 use crate::theme::Theme;
 use phx_domain::state::TaskStatus;
-use phx_engine::wire::{TabInfo, TicketRow};
+use phx_domain::tickets::Ticket;
+use phx_engine::wire::TabInfo;
 
 pub struct Conversation {
     pub id: String,
@@ -15,7 +16,7 @@ pub struct Conversation {
 pub struct Sidebar<'a> {
     pub focused: bool,
     /// The open ones; none when tickets are off.
-    pub tickets: Option<Vec<&'a TicketRow>>,
+    pub tickets: Option<Vec<&'a Ticket>>,
     pub conversations: &'a [Conversation],
     /// The one asking "delete?".
     pub confirm: Option<&'a str>,

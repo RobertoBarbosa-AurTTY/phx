@@ -1,4 +1,5 @@
 //! What every other crate stands on: folders, files, numbers, dates and child processes. No rule of phx lives here.
+pub mod bspwm;
 pub mod env;
 pub mod files;
 pub mod format;

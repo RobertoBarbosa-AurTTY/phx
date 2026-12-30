@@ -1,12 +1,243 @@
-//! phx in the terminal.
-#![allow(dead_code, reason = "being written")]
+//! phx in the terminal: the engine of `crates/engine`, drawn with text.
+mod app;
+mod clipboard;
 mod editor;
+mod focus;
 mod icons;
 mod images;
+mod keys;
 mod links;
+mod mouse;
+mod nvim;
+mod overlays;
+mod screen;
 mod state;
+mod terminal;
 mod text;
 mod theme;
 mod view;
 
-fn main() {}
+use anyhow::{Context, Result, bail, ensure};
+use app::{App, Later};
+use crossterm::event::{Event, EventStream, KeyEventKind};
+use futures_util::StreamExt;
+use nvim::Nvim;
+use phx_base::{bspwm, paths, shell};
+use phx_domain::state::Block;
+use phx_engine::settings::Place;
+use phx_engine::wire::{Ask, Patch};
+use state::State;
+use std::io::IsTerminal;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Duration;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+
+const USAGE: &str = "usage: phx [folder] [--focus [--tui]]
+
+  folder    opens it in a tab (the current one when there is none)
+  --focus   phx-desktop in focus mode (bspwm only): usable only while it is the one window, in fullscreen
+  --tui     with --focus, stays in the terminal
+
+F1 inside phx shows the shortcuts.";
+
+/// The name of this front-end for the engine.
+const CLIENT: &str = "terminal";
+/// One step of what moves by itself.
+const TICK: Duration = Duration::from_millis(120);
+
+#[derive(Debug, Default, PartialEq)]
+struct Args {
+    folder: Option<String>,
+    focus: bool,
+    tui: bool,
+}
+
+/// None: it asked for the help.
+fn read_args(args: &[String]) -> Result<Option<Args>> {
+    let mut read = Args::default();
+    for arg in args {
+        match arg.as_str() {
+            "-h" | "--help" => return Ok(None),
+            "--focus" | "--foco" => read.focus = true,
+            "--tui" => read.tui = true,
+            option if option.starts_with('-') => bail!("unknown option: {option}\n\n{USAGE}"),
+            folder if read.folder.is_none() => read.folder = Some(folder.into()),
+            _ => bail!("{USAGE}"),
+        }
+    }
+    Ok(Some(read))
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match &args[..] {
+        // The models' programs start phx's tools this way.
+        [mcp, name] if mcp == "mcp" => return phx_engine::mcp::main(name),
+        [version] if version == "--version" || version == "-V" => {
+            println!("phx {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        _ => {}
+    }
+    match read_args(&args).and_then(start) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            eprintln!("phx: {why:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn start(args: Option<Args>) -> Result<()> {
+    let Some(args) = args else {
+        println!("{USAGE}");
+        return Ok(());
+    };
+    let here = std::env::current_dir().unwrap_or_else(|_| paths::home());
+    let folder = args.folder.map_or(here.clone(), |f| paths::resolve(&here, &paths::expand_home(&f)));
+    ensure!(folder.is_dir(), "not a directory: {}", folder.display());
+    if args.focus && !args.tui {
+        // The one installed beside this program, or in the PATH.
+        let beside = std::env::current_exe().ok().map(|p| p.with_file_name("phx-desktop")).filter(|p| p.exists());
+        let desktop = beside.unwrap_or_else(|| "phx-desktop".into());
+        let run = std::process::Command::new(desktop).arg("--focus").arg(folder).status();
+        let status =
+            run.context("focus mode opens phx-desktop, which is not installed (--tui stays in the terminal)")?;
+        ensure!(status.success(), "phx-desktop ended with an error");
+        return Ok(());
+    }
+    ensure!(std::io::stdin().is_terminal() && std::io::stdout().is_terminal(), "must run in an interactive terminal");
+    let installed = std::env::split_paths(shell::path()).any(|dir| dir.join("claude").exists());
+    ensure!(installed, "the `claude` command (Claude Code) was not found in PATH");
+    tokio::runtime::Runtime::new()?.block_on(run(folder, args.focus))
+}
+
+async fn run(folder: PathBuf, focus: bool) -> Result<()> {
+    let window = if focus { Some(focus::Window::enter().await?) } else { None };
+    let engine = phx_engine::start(Place::Terminal, Some(folder));
+    let mut patches = engine.connect(CLIENT.into());
+    engine.tell(Ask::Focus { client: CLIENT.into(), on: true });
+    let state = loop {
+        let patch = patches.recv().await.context("the engine did not start")?;
+        if let Some(state) = State::new(patch) {
+            break state;
+        }
+    };
+    let mut screen = terminal::Screen::open()?;
+    let size = screen.terminal.size()?;
+    let (later, work) = unbounded_channel();
+    let mut app = App::new(engine, later.clone(), state, (size.width.into(), size.height.into()));
+    if let Some((window, _)) = &window {
+        app.lock = Some("verificando a tela…".into());
+        let window = *window;
+        tokio::spawn(async move {
+            loop {
+                let reason = window.lock().await;
+                if later.send(Box::new(|app| app.lock = reason)).is_err() {
+                    return;
+                }
+                tokio::time::sleep(bspwm::EVERY).await;
+            }
+        });
+    }
+    let done = live(&mut app, &mut screen, patches, work).await;
+    drop(screen);
+    app.engine.close().await;
+    done
+}
+
+async fn live(
+    app: &mut App,
+    screen: &mut terminal::Screen,
+    mut patches: UnboundedReceiver<Patch>,
+    mut work: UnboundedReceiver<Later>,
+) -> Result<()> {
+    let mut events = EventStream::new();
+    let mut ticks = tokio::time::interval(TICK);
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut ended = std::pin::pin!(terminated());
+    while !app.quit {
+        app.layout();
+        screen.paint(app.theme.bg)?;
+        screen.terminal.draw(|frame| app.screen.draw(frame.buffer_mut(), app.theme.bg))?;
+        tokio::select! {
+            event = events.next() => match event {
+                Some(event) => on_event(app, event?),
+                None => return Ok(()),
+            },
+            patch = patches.recv() => app.patch(patch.context("the engine stopped")?),
+            Some(done) = work.recv() => done(app),
+            _ = ticks.tick(), if app.animated() => app.tick += 1,
+            () = &mut ended => return Ok(()),
+        }
+        if let Some(file) = app.nvim.take() {
+            // Its reader would take part of what is typed there.
+            drop(events);
+            screen.release()?;
+            let ran = in_nvim(app, &file, &mut work).await;
+            screen.take()?;
+            events = EventStream::new();
+            if let Err(why) = ran {
+                app.error(format!("{why:#}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn on_event(app: &mut App, event: Event) {
+    match event {
+        Event::Key(key) if key.kind != KeyEventKind::Release => app.key(key),
+        Event::Mouse(mouse) => app.mouse(mouse),
+        Event::Paste(text) => app.pasted(&text),
+        Event::Resize(cols, rows) => app.size = (cols.into(), rows.into()),
+        Event::FocusGained => app.engine.tell(Ask::Focus { client: CLIENT.into(), on: true }),
+        Event::FocusLost => app.engine.tell(Ask::Focus { client: CLIENT.into(), on: false }),
+        Event::Key(_) => {}
+    }
+}
+
+async fn in_nvim(app: &mut App, file: &str, work: &mut UnboundedReceiver<Later>) -> Result<()> {
+    let last = app
+        .state
+        .blocks
+        .iter()
+        .rev()
+        .find_map(|b| if let Block::Text(b) = &**b { Some(b.text.as_str()) } else { None });
+    let mut nvim = Nvim::start(app.state.tab.cwd.as_ref(), file, last)?;
+    loop {
+        tokio::select! {
+            ended = nvim.child.wait() => return ended.map(drop).context("nvim"),
+            Some(done) = work.recv() => {
+                done(app);
+                nvim.lock(app.lock.as_deref()).await;
+            }
+        }
+    }
+}
+
+/// The terminal was closed, or phx was asked to end.
+async fn terminated() {
+    use tokio::signal::unix::{SignalKind, signal};
+    let (Ok(mut term), Ok(mut hup)) = (signal(SignalKind::terminate()), signal(SignalKind::hangup())) else {
+        return std::future::pending().await;
+    };
+    tokio::select! { _ = term.recv() => {}, _ = hup.recv() => {} }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_arguments() {
+        let read = |args: &[&str]| read_args(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+        assert_eq!(
+            read(&["~/x", "--foco", "--tui"]).unwrap(),
+            Some(Args { folder: Some("~/x".into()), focus: true, tui: true })
+        );
+        assert_eq!(read(&["--help"]).unwrap(), None);
+        assert!(read(&["--wat"]).is_err() && read(&["a", "b"]).is_err());
+    }
+}

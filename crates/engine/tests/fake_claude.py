@@ -10,6 +10,7 @@ Each user message gets one streamed answer. Markers in the message pick the beha
 A user message sent during a turn waits; cancel_async_message drops it.
   #team     start two agents in the background: one ends in the turn, the other goes on after it
   #endteam  that other one ends
+  #code     the answer has a block of code
 Everything phx sends (argv, user messages, control messages) is appended to $FAKE_LOG as JSON
 lines, and each turn is written to the session transcript under $HOME/.claude/projects like the
 real CLI does, usage included, so phx can reopen it.
@@ -208,7 +209,8 @@ def run_turn(msg):
     words = 300 if "#slow" in text else 20
     if not stream(words, forever="#forever" in text):
         return finish("", is_error=True)
-    finish("answer: " + text.strip().split("\n")[-1][-40:])
+    code = "\n```js\nconst a = 1\n```" if "#code" in text else ""
+    finish("answer: " + text.strip().split("\n")[-1][-40:] + code)
 
 
 while True:

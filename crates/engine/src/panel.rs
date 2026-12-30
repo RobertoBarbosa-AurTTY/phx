@@ -45,7 +45,7 @@ impl Engine {
                     _ => false,
                 });
                 // Waiting for each one is what slows down a program that shouts.
-                if taken.await != Some(true) {
+                if taken.await != Ok(true) {
                     return;
                 }
             }

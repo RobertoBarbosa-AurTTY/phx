@@ -30,11 +30,17 @@ fn code_blocks(lines: &[&str]) -> Vec<(String, usize, usize)> {
     found
 }
 
-/// The code and the language of block `n`.
-pub fn code_at(source: &str, n: usize) -> Option<(String, String)> {
+#[derive(Clone, Debug, PartialEq)]
+pub struct Code {
+    pub lang: String,
+    pub text: String,
+}
+
+/// Block `n` of code.
+pub fn code_at(source: &str, n: usize) -> Option<Code> {
     let lines: Vec<&str> = source.split('\n').collect();
     let (lang, from, to) = code_blocks(&lines).into_iter().nth(n)?;
-    Some((lines[from..to].join("\n"), lang))
+    Some(Code { lang, text: lines[from..to].join("\n") })
 }
 
 /// The same text with block `n` changed.
@@ -51,7 +57,7 @@ mod tests {
     #[test]
     fn a_block_of_code_is_found_and_changed_by_its_number() {
         let text = "```chart\na: 1\n```\n```js\none\n```\ntext\n~~~\ntwo\n~~~";
-        assert_eq!(code_at(text, 0), Some(("one".into(), "js".into())));
+        assert_eq!(code_at(text, 0), Some(Code { lang: "js".into(), text: "one".into() }));
         assert_eq!(replace_code(text, 1, "2\n3").unwrap(), text.replace("two", "2\n3"));
         assert_eq!(code_at(text, 2), None);
     }
