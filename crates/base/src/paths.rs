@@ -53,8 +53,9 @@ pub fn expand_home(path: &str) -> PathBuf {
 /// `/home/me/x` to `~/x`, for what is shown.
 pub fn tilde(path: &Path) -> String {
     match path.strip_prefix(home()) {
-        Ok(rest) if !rest.as_os_str().is_empty() => format!("~/{}", rest.display()),
-        _ => path.display().to_string(),
+        Ok(rest) if rest.as_os_str().is_empty() => "~".into(),
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => path.display().to_string(),
     }
 }
 

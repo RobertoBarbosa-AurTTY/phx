@@ -8,6 +8,7 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+unicode-normalization = "0.1"
 chrono.workspace = true
 regex.workspace = true
 serde.workspace = true

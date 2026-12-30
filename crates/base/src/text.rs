@@ -1,6 +1,7 @@
 //! Small operations on text that never cut a character in half.
 use regex::Regex;
 use std::sync::LazyLock;
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 static ESCAPES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*\x1b\\|\x1b.|[\x00-\x08\x0b-\x1f\x7f\u{80}-\u{9f}]")
@@ -23,6 +24,11 @@ pub fn tail(text: &str, max: usize) -> &str {
         return "";
     }
     text.char_indices().rev().nth(max - 1).map_or(text, |(i, _)| &text[i..])
+}
+
+/// Without accents and capitals, to compare what people write.
+pub fn fold(text: &str) -> String {
+    text.nfd().filter(|c| !is_combining_mark(*c)).collect::<String>().to_lowercase()
 }
 
 #[cfg(test)]
