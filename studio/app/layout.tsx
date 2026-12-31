@@ -52,10 +52,6 @@ export default function RootLayout({
           rel="stylesheet"
           href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;600;700&display=swap"
         />
-        <link
-          rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,400..700,0..1,0&display=block"
-        />
       </head>
       <body style={{ fontFamily: "Roboto, system-ui, sans-serif" }} suppressHydrationWarning>{children}</body>
     </html>

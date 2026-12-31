@@ -18,7 +18,13 @@ body {
   overscroll-behavior: none;
 }
 
-/* Material Symbols Rounded (variable font) */
+/* Material Symbols Rounded (variable font), served by the app: its CSP allows no outside font */
+@font-face {
+  font-family: "Material Symbols Rounded";
+  font-weight: 100 700;
+  font-display: block;
+  src: url("@fontsource-variable/material-symbols-rounded/files/material-symbols-rounded-icons-full-normal.woff2") format("woff2");
+}
 .msr {
   font-family: "Material Symbols Rounded";
   font-weight: normal;

@@ -15,3 +15,6 @@ Copyright 2026 Alerix).
 This product contains SVG shape path data from Material Design assets:
   Copyright (C) 2024 Google LLC
   https://m3.material.io/components/loading-indicator
+
+This product bundles the Material Symbols Rounded font (Apache License 2.0):
+  https://github.com/google/material-design-icons
