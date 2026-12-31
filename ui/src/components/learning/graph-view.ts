@@ -47,25 +47,43 @@ const NAMES_AT = [0, 0.75, 1.5, 2.3, 3];
 const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const ease = (t: number) => (t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2);
 
-/** The settled places of one map, in this browser. Another graph (new books, a new memory) has another key and settles again. */
+/** A name for each node that stays when others come and go: a new memory must not move the books. */
+export function idsOf(graph: MapData): number[] {
+  const seen = new Map<number, number>();
+  return graph.nodes.map((n) => {
+    const text = `${graph.nodes[n.book]?.title}/${n.depth}/${n.title}`;
+    let hash = 0;
+    for (let i = 0; i < text.length; i++) hash = (Math.imul(hash, 31) + text.charCodeAt(i)) | 0;
+    const times = seen.get(hash) ?? 0; // every book has its "Summary"
+    seen.set(hash, times + 1);
+    return (hash + Math.imul(times, 0x9e3779b1)) | 0;
+  });
+}
+
+/** The settled places of one map, in this browser. */
 function placeOf(graph: MapData) {
-  const text = JSON.stringify([graph.nodes.map((n) => [n.title, n.depth, n.size]), graph.tree, graph.same]);
-  let hash = 0;
-  for (let i = 0; i < text.length; i++) hash = (Math.imul(hash, 31) + text.charCodeAt(i)) | 0;
+  const ids = idsOf(graph);
   // One per kind of map, so old ones do not pile up: the biggest is the books'.
   const name = `phx-map-${graph.nodes.length < 200 ? "small" : "big"}`;
   return {
-    read(): { at: number[]; alpha: number } | undefined {
+    /** Where each node was: undefined for a new one. `alpha`: how far from settled. */
+    read(): { at: ([number, number] | undefined)[]; alpha: number } | undefined {
       try {
-        const saved = JSON.parse(localStorage.getItem(name) ?? "null") as { hash: number; at: number[]; alpha: number } | null;
-        return saved?.hash === hash && saved.at.length === graph.nodes.length * 2 ? saved : undefined;
+        const saved = JSON.parse(localStorage.getItem(name) ?? "null") as { ids: number[]; at: number[]; alpha: number } | null;
+        if (!saved) return undefined;
+        const places = new Map(saved.ids.map((id, i) => [id, [saved.at[i * 2]!, saved.at[i * 2 + 1]!] as [number, number]]));
+        const at = ids.map((id) => places.get(id));
+        const known = at.filter(Boolean).length;
+        // Another map altogether settles from the start; a few new nodes only need to find room.
+        if (known < ids.length / 2) return undefined;
+        return { at, alpha: known === ids.length ? saved.alpha : Math.max(saved.alpha, 0.05) };
       } catch {
         return undefined;
       }
     },
     keep(at: number[], alpha: number) {
       try {
-        localStorage.setItem(name, JSON.stringify({ hash, at, alpha }));
+        localStorage.setItem(name, JSON.stringify({ ids, at, alpha }));
       } catch {} // no room or not allowed: it settles again next time
     },
   };
@@ -123,7 +141,12 @@ export function createGraphView(canvas: HTMLCanvasElement, graph: MapData, onPic
   const place = placeOf(graph);
   const kept = place.read();
   if (kept) {
-    nodes.forEach((n, i) => ([n.x, n.y] = [kept.at[i * 2]!, kept.at[i * 2 + 1]!]));
+    for (const n of nodes) {
+      const up = nodes[parent.get(n.id) ?? -1];
+      // A new one starts beside what it is in, which comes before it and already has its place.
+      const beside: [number, number] = up ? [up.x + 20 * Math.cos(n.id), up.y + 20 * Math.sin(n.id)] : [n.x, n.y];
+      [n.x, n.y] = kept.at[n.id] ?? beside;
+    }
     sim.alpha(kept.alpha);
   } else {
     const until = performance.now() + 100;
@@ -170,7 +193,16 @@ export function createGraphView(canvas: HTMLCanvasElement, graph: MapData, onPic
   let touched = false; // until the user moves it, the graph keeps itself in the frame
   let flight: { from: [number, number, number]; to: [number, number, number]; start: number } | undefined;
   let frame = 0;
-  const wake = () => (frame ||= requestAnimationFrame(tick));
+  /** Whether the bodies must be painted again. The impulses alone do not: they run over what is already painted. */
+  let dirty = true;
+  const next = () => (frame ||= requestAnimationFrame(tick));
+  const wake = () => {
+    dirty = true;
+    next();
+  };
+  // Thousands of links, bodies and names are too slow to draw on every frame, so what is still is kept painted: the
+  // links under the light, the bodies and the names over it.
+  const [under, over] = [0, 1].map(() => document.createElement("canvas").getContext("2d")!) as [CanvasRenderingContext2D, CanvasRenderingContext2D];
 
   const frameAll = (): ZoomTransform => {
     let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
@@ -280,7 +312,7 @@ export function createGraphView(canvas: HTMLCanvasElement, graph: MapData, onPic
     let busy = false;
     if (sim.alpha() > sim.alphaMin() || sim.alphaTarget() > 0) {
       sim.tick();
-      busy = true;
+      busy = dirty = true;
       if (sim.alpha() <= sim.alphaMin()) keep();
       if (!touched && w) setView(frameAll());
     }
@@ -291,7 +323,7 @@ export function createGraphView(canvas: HTMLCanvasElement, graph: MapData, onPic
       const k = flight.from[2] * (flight.to[2] / flight.from[2]) ** e;
       if (t === 1) flight = undefined;
       setView(zoomIdentity.translate(w / 2 - x * k, h / 2 - y * k).scale(k));
-      busy = true;
+      busy = dirty = true;
     }
     const focus = held?.node ?? hover ?? chosen;
     if (alive && inView && w) {
@@ -304,146 +336,173 @@ export function createGraphView(canvas: HTMLCanvasElement, graph: MapData, onPic
       const target = focus ? (n === focus || around[focus.id]!.has(n.id) ? 1 : DIM) : matches && !matches.has(n.id) ? DIM : 1;
       if (Math.abs(target - n.lit) > 0.01) {
         n.lit = calm ? target : n.lit + (target - n.lit) * 0.16;
-        busy = true;
-      } else n.lit = target;
+        busy = dirty = true;
+      } else if (n.lit !== target) {
+        n.lit = target;
+        dirty = true;
+      }
     }
     draw(focus, now);
-    if (busy) wake();
+    if (busy) next();
   }
 
+  /** From here on, `c` draws in the units of the graph. */
+  const inGraph = (c: CanvasRenderingContext2D) => c.setTransform(dpr * view.k, 0, 0, dpr * view.k, dpr * view.x, dpr * view.y);
+  const clear = (c: CanvasRenderingContext2D) => {
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, canvas.width, canvas.height);
+  };
+  const body = (c: CanvasRenderingContext2D, n: Node, r: number) => {
+    c.globalAlpha = n.lit;
+    c.fillStyle = colors[n.id] ?? ink.dim;
+    c.beginPath();
+    c.arc(n.x, n.y, r, 0, 2 * Math.PI);
+    c.fill();
+  };
+
   function draw(focus: Node | undefined, now: number) {
+    if (dirty) paint(focus);
+    dirty = false;
+    clear(ctx);
+    ctx.globalAlpha = 1;
+    ctx.drawImage(under.canvas, 0, 0);
+    if (alive) lightUp(now);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.drawImage(over.canvas, 0, 0);
+  }
+
+  /** What stays the same while only the light moves. */
+  function paint(focus: Node | undefined) {
     const { k } = view;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-    ctx.save();
-    ctx.translate(view.x, view.y);
-    ctx.scale(k, k);
     const [x0, y0] = view.invert([-40, -40]);
     const [x1, y1] = view.invert([w + 40, h + 40]);
+    clear(under);
+    inGraph(under);
 
     for (const l of links) {
       const { source: a, target: b } = l;
       if (Math.max(a.x, b.x) < x0 || Math.min(a.x, b.x) > x1 || Math.max(a.y, b.y) < y0 || Math.min(a.y, b.y) > y1) continue;
       const own = focus && (a === focus || b === focus);
       const lit = own ? Math.min(a.lit, b.lit) : focus ? Math.min(a.lit, b.lit, DIM * 1.5) : Math.min(a.lit, b.lit);
-      ctx.globalAlpha = lit * (own ? 0.9 : l.same ? 0.2 : 0.3);
-      ctx.strokeStyle = own && l.same ? ink.accent : l.same ? ink.text : (colors[a.id] ?? ink.dim);
-      ctx.lineWidth = (own ? 1.6 : l.same ? 0.5 + l.same : 0.8) / k;
-      ctx.beginPath();
-      ctx.moveTo(a.x, a.y);
+      under.globalAlpha = lit * (own ? 0.9 : l.same ? 0.2 : 0.3);
+      under.strokeStyle = own && l.same ? ink.accent : l.same ? ink.text : (colors[a.id] ?? ink.dim);
+      under.lineWidth = (own ? 1.6 : l.same ? 0.5 + l.same : 0.8) / k;
+      under.beginPath();
+      under.moveTo(a.x, a.y);
       if (l.same) {
         // A light curve tells the links of meaning from the straight ones of the table of contents.
-        ctx.quadraticCurveTo(...bend(a, b), b.x, b.y);
-      } else ctx.lineTo(b.x, b.y);
-      ctx.stroke();
+        under.quadraticCurveTo(...bend(a, b), b.x, b.y);
+      } else under.lineTo(b.x, b.y);
+      under.stroke();
     }
 
-    // Light adds up where it crosses, like real light.
-    ctx.globalCompositeOperation = "lighter";
-    if (alive) {
-      for (const n of nodes) {
-        const flash = synapses.flashes.get(n.id) ?? 0;
-        // Books breathe slowly, each at its own time.
-        const breath = n.depth === 0 ? 0.3 + 0.2 * Math.sin(now / 900 + n.id) : 0;
-        if (flash + breath <= 0.01) continue;
-        const color = colors[n.id] ?? ink.dim;
-        const r = radius(n);
-        ctx.globalAlpha = n.lit * Math.min(1, breath + flash * 0.9);
-        shine(color, n.x, n.y, r * (n.depth === 0 ? 2.6 + breath : 3) + (flash * 7) / k);
-        if (flash) {
-          // The wave that leaves the subject when the impulse arrives.
-          ctx.globalAlpha = n.lit * flash * 0.7;
-          ctx.strokeStyle = color;
-          ctx.lineWidth = 1.2 / k;
-          ctx.beginPath();
-          ctx.arc(n.x, n.y, r + ((1 - flash) * 16) / k, 0, 2 * Math.PI);
-          ctx.stroke();
-        }
-      }
-      ctx.lineCap = "round";
-      for (const p of synapses.impulses) {
-        const l = links[p.link]!;
-        const [from, to] = [nodes[p.from]!, nodes[p.to]!];
-        const lit = Math.min(from.lit, to.lit);
-        const color = colors[p.from] ?? ink.dim;
-        // The tail is a fixed length on screen.
-        const at = (t: number) => along(l, p.from === l.source.id ? t : 1 - t);
-        const tail = Math.min(0.45, 46 / k / Math.max(1, lengthOf(p.link)));
-        ctx.strokeStyle = color;
-        for (let i = 0; i < 6; i++) {
-          const [t0, t1] = [p.t - (tail * (i + 1)) / 6, p.t - (tail * i) / 6];
-          if (t1 <= 0) break;
-          const [q0, q1] = [at(Math.max(0, t0)), at(t1)];
-          ctx.globalAlpha = lit * (1 - i / 6) * 0.9;
-          ctx.lineWidth = (2.4 - i * 0.3) / k;
-          ctx.beginPath();
-          ctx.moveTo(...q0);
-          ctx.lineTo(...q1);
-          ctx.stroke();
-        }
-        const head = at(p.t);
-        ctx.globalAlpha = lit;
-        shine(color, ...head, 9 / k);
-        ctx.fillStyle = ink.white;
-        ctx.beginPath();
-        ctx.arc(...head, 1.6 / k, 0, 2 * Math.PI);
-        ctx.fill();
-      }
-    }
-    ctx.globalCompositeOperation = "source-over";
-
+    clear(over);
+    inGraph(over);
     const seen = nodes.filter((n) => n.x > x0 && n.x < x1 && n.y > y0 && n.y < y1);
     for (const n of seen) {
-      const flash = synapses.flashes.get(n.id) ?? 0;
-      const r = radius(n) * (n === focus ? 1.25 : 1) * (1 + flash * 0.35);
-      ctx.globalAlpha = n.lit;
-      ctx.fillStyle = colors[n.id] ?? ink.dim;
-      ctx.beginPath();
-      ctx.arc(n.x, n.y, r, 0, 2 * Math.PI);
-      ctx.fill();
+      body(over, n, radius(n) * (n === focus ? 1.25 : 1));
       if (n === chosen || n === focus) {
-        ctx.strokeStyle = ink.white;
-        ctx.lineWidth = 1.8 / k;
-        ctx.stroke();
+        over.strokeStyle = ink.white;
+        over.lineWidth = 1.8 / k;
+        over.stroke();
       }
     }
-    ctx.restore();
+    over.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     // Names, the important ones first; one that would cover another waits for more zoom.
     const near = focus && around[focus.id]!;
     const rank = (n: Node) => (n === focus ? -2 : n.depth === 0 ? -1 : near?.has(n.id) ? 0 : n.depth);
     const taken: [number, number, number, number][] = [];
-    ctx.textAlign = "center";
-    ctx.textBaseline = "top";
+    over.textAlign = "center";
+    over.textBaseline = "top";
     for (const n of seen.sort((a, b) => rank(a) - rank(b) || b.r - a.r)) {
       const from = NAMES_AT[Math.min(n.depth + (sized && n.depth ? 1 : 0), NAMES_AT.length - 1)]!;
       const called = n === focus || near?.has(n.id) || (matches?.has(n.id) && matches.size <= 25);
       const alpha = n.lit * (called || !n.depth ? 1 : Math.min(1, (k - from) / 0.35));
       if (alpha < 0.15) continue;
       const size = n.depth === 0 ? 13 : n === focus ? 13 : n.depth === 1 ? 11.5 : 11;
-      ctx.font = `${n.depth === 0 || n === focus ? 700 : 400} ${size}px ${family}`;
+      over.font = `${n.depth === 0 || n === focus ? 700 : 400} ${size}px ${family}`;
       const name = n.title.length > 38 && n !== focus ? `${n.title.slice(0, 37)}…` : n.title;
-      const half = ctx.measureText(name).width / 2 + 4;
+      const half = over.measureText(name).width / 2 + 4;
       const [x, y] = [Math.max(half, Math.min(w - half, view.applyX(n.x))), view.applyY(n.y) + radius(n) * k + 5];
       if (n !== focus && taken.some(([a, b, c, d]) => x - half < c && x + half > a && y < d && y + size + 3 > b)) continue;
       taken.push([x - half, y, x + half, y + size + 3]);
-      ctx.globalAlpha = alpha;
-      ctx.lineJoin = "round";
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = ink.bg;
-      ctx.strokeText(name, x, y);
-      ctx.fillStyle = n.depth === 0 || n === focus ? ink.white : ink.text;
-      ctx.fillText(name, x, y);
+      over.globalAlpha = alpha;
+      over.lineJoin = "round";
+      over.lineWidth = 4;
+      over.strokeStyle = ink.bg;
+      over.strokeText(name, x, y);
+      over.fillStyle = n.depth === 0 || n === focus ? ink.white : ink.text;
+      over.fillText(name, x, y);
     }
-    ctx.globalAlpha = 1;
+  }
+
+  /** The breath of the books, the flashes and the impulses. */
+  function lightUp(now: number) {
+    const { k } = view;
+    inGraph(ctx);
+    // Light adds up where it crosses, like real light.
+    ctx.globalCompositeOperation = "lighter";
+    for (const n of nodes) {
+      const flash = synapses.flashes.get(n.id) ?? 0;
+      // Books breathe slowly, each at its own time.
+      const breath = n.depth === 0 ? 0.3 + 0.2 * Math.sin(now / 900 + n.id) : 0;
+      if (flash + breath <= 0.01) continue;
+      const color = colors[n.id] ?? ink.dim;
+      const r = radius(n);
+      ctx.globalAlpha = n.lit * Math.min(1, breath + flash * 0.9);
+      shine(color, n.x, n.y, r * (n.depth === 0 ? 2.6 + breath : 3) + (flash * 7) / k);
+      if (flash) {
+        // The wave that leaves the subject when the impulse arrives.
+        ctx.globalAlpha = n.lit * flash * 0.7;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.2 / k;
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r + ((1 - flash) * 16) / k, 0, 2 * Math.PI);
+        ctx.stroke();
+      }
+    }
+    ctx.lineCap = "round";
+    for (const p of synapses.impulses) {
+      const l = links[p.link]!;
+      const [from, to] = [nodes[p.from]!, nodes[p.to]!];
+      const lit = Math.min(from.lit, to.lit);
+      const color = colors[p.from] ?? ink.dim;
+      // The tail is a fixed length on screen.
+      const at = (t: number) => along(l, p.from === l.source.id ? t : 1 - t);
+      const tail = Math.min(0.45, 46 / k / Math.max(1, lengthOf(p.link)));
+      ctx.strokeStyle = color;
+      for (let i = 0; i < 6; i++) {
+        const [t0, t1] = [p.t - (tail * (i + 1)) / 6, p.t - (tail * i) / 6];
+        if (t1 <= 0) break;
+        const [q0, q1] = [at(Math.max(0, t0)), at(t1)];
+        ctx.globalAlpha = lit * (1 - i / 6) * 0.9;
+        ctx.lineWidth = (2.4 - i * 0.3) / k;
+        ctx.beginPath();
+        ctx.moveTo(...q0);
+        ctx.lineTo(...q1);
+        ctx.stroke();
+      }
+      const head = at(p.t);
+      ctx.globalAlpha = lit;
+      shine(color, ...head, 9 / k);
+      ctx.fillStyle = ink.white;
+      ctx.beginPath();
+      ctx.arc(...head, 1.6 / k, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = "source-over";
+    // One that was reached swells; the rest are already painted.
+    for (const id of synapses.flashes.keys()) body(ctx, nodes[id]!, radius(nodes[id]!) * (1 + synapses.flashes.get(id)! * 0.35));
   }
 
   const watch = new ResizeObserver(([e]) => {
     const old = [w, h];
     [w, h, dpr] = [e!.contentRect.width, e!.contentRect.height, devicePixelRatio || 1];
     if (!w || !h) return;
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
+    for (const c of [canvas, under.canvas, over.canvas]) [c.width, c.height] = [Math.round(w * dpr), Math.round(h * dpr)];
+    dirty = true;
     // Same centre in the new size, or the whole graph when nothing was moved yet.
     if (!touched) setView(frameAll());
     else setView(zoomIdentity.translate(view.x + (w - old[0]!) / 2, view.y + (h - old[1]!) / 2).scale(view.k));
