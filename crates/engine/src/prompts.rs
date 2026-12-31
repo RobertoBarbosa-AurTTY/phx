@@ -8,6 +8,7 @@ use phx_models::{choices, deepseek, free};
 use phx_pages::{architecture, library};
 
 const CONCISE: &str = include_str!("../prompts/concise.md");
+const DELIVERY: &str = include_str!("../prompts/delivery.md");
 const UI: &str = include_str!("../prompts/ui.md");
 /// Only the window plays a video.
 const VIDEO: &str = include_str!("../prompts/video.md");
@@ -37,6 +38,11 @@ impl Scene<'_> {
         rules::prompt(&self.tab.cwd, self.private(), self.memory())
     }
 
+    /// The same for every model: how its work is checked at the end.
+    fn delivery(&self) -> Option<String> {
+        (self.settings.delivery && self.tab.mode == Mode::Agent).then(|| DELIVERY.trim_end().into())
+    }
+
     fn remembered(&self) -> Option<String> {
         self.memory().then(|| Memory::of(&self.tab.cwd).prompt())
     }
@@ -58,6 +64,7 @@ impl Scene<'_> {
             Some(
                 self.agent.map_or_else(|| CONCISE.trim_end().into(), |a| format!("{}\n\n{}", UI.trim_end(), a.prompt)),
             ),
+            self.delivery(),
             on(self.settings.tickets, TICKETS_PROMPT),
             self.rules(),
             self.remembered(),
@@ -78,6 +85,7 @@ impl Scene<'_> {
     pub fn grok(&self) -> String {
         join([
             self.agent.map(|a| a.prompt.clone()),
+            self.delivery(),
             self.rules(),
             self.remembered(),
             self.window.then(|| VIDEO.trim_end().into()),

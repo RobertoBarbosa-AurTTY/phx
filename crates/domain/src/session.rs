@@ -1,5 +1,6 @@
 //! The language between a model's program (Claude Code, Grok) and the engine: what goes in, what comes out.
 //! `phx-engine` speaks stream-json and `phx-models` speaks ACP; both end up here, so the rest never knows which one runs.
+use crate::state::Task;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -147,6 +148,8 @@ pub enum SessionEvent {
         id: String,
         ok: bool,
     },
+    /// The whole list of tasks, from a program that tells it by itself.
+    Tasks(Vec<Task>),
     /// Tokens the live context holds now.
     Context {
         tokens: u64,

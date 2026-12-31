@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contatos</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>Contatos</h1>
+  <form id="form">
+    <label>Nome <input id="name" required maxlength="80"></label>
+    <label>Telefone <input id="phone" required maxlength="20" inputmode="tel"></label>
+    <button>Salvar</button>
+    <p id="error" role="alert"></p>
+  </form>
+  <label>Buscar <input id="search" type="search"></label>
+  <button id="export" type="button">Exportar CSV</button>
+  <ul id="list" aria-live="polite"></ul>
+  <p id="empty" hidden>Nenhum contato encontrado.</p>
+</main>
+<script src="contacts.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

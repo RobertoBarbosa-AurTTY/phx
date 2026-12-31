@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 import * as api from "@/lib/api";
 import { type Check, claims, type Now, type Stage } from "@/lib/codetrust";
 import type { EngineState } from "@/lib/engine";
+import { useSearchParams } from "@/lib/router";
 import { PageFrame } from "../page-frame";
 import { useEngine } from "../use-engine";
 import { Checks } from "./checks";
@@ -26,6 +27,16 @@ function Trust({ state }: { state: EngineState }) {
   const [view, setView] = useState<View>("checks");
   /** None: the newest, also when another one ends. */
   const [chosen, setChosen] = useState<string>();
+  /** The one a card of the chat points to. */
+  const pointed = useSearchParams().get("check");
+  const [followed, setFollowed] = useState<string | null>(null);
+  if (pointed !== followed) {
+    setFollowed(pointed);
+    if (pointed) {
+      setChosen(pointed);
+      setView("verdict");
+    }
+  }
   const [running, setRunning] = useState<Stage[]>();
   const [error, setError] = useState("");
 

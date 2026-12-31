@@ -1,0 +1,9 @@
+{
+ "request": "sim, pode fazer",
+ "before": "User: quero frete no carrinho\n\nAssistant: Proponho uma função with_shipping em cart.py: frete fixo de 20, grátis a partir de 200 contados depois do desconto, com testes. Posso fazer?",
+ "plan": [],
+ "dropped": [],
+ "facts": "Tests: 3 passed, 0 failed, 0 skipped [python3 -m unittest]",
+ "sends_back": false,
+ "tells": []
+}

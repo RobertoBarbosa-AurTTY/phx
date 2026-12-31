@@ -4,6 +4,7 @@ use phx_base::process::Talk;
 use phx_base::{format, shell, text};
 use phx_domain::model::GROK_PREFIX;
 use phx_domain::session::*;
+use phx_domain::state::Task;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -355,6 +356,16 @@ impl Acp {
                 self.context_window = u["size"].as_u64().or(self.context_window);
                 self.events.extend(u["used"].as_u64().map(|tokens| SessionEvent::Context { tokens }));
             }
+            // All of it each time, whatever its tool was called with.
+            "plan" => {
+                let task = |e: &Value| Task {
+                    content: e["content"].as_str().unwrap_or_default().into(),
+                    status: serde_json::from_value(e["status"].clone()).unwrap_or_default(),
+                    ..Task::default()
+                };
+                let entries = u["entries"].as_array().into_iter().flatten();
+                self.events.push(SessionEvent::Tasks(entries.map(task).collect()));
+            }
             "agent_thought_chunk" => {
                 if !std::mem::replace(&mut self.thinking, true) {
                     self.events.push(SessionEvent::Thinking);
@@ -519,6 +530,23 @@ mod tests {
         let mut acp = Acp::new(Options { resume: Some("grok:old".into()), ..options() });
         say(&mut acp, "hi");
         assert_eq!(settle(&mut acp), [["hi"]]);
+    }
+
+    #[test]
+    fn its_plan_is_the_list_of_tasks() {
+        let mut acp = Acp::new(options());
+        acp.events.clear();
+        let entry = |content: &str, status: &str| json!({"content": content, "priority": "medium", "status": status});
+        update(
+            &mut acp,
+            json!({"sessionUpdate": "plan", "entries": [entry("a", "completed"), entry("b", "in_progress")]}),
+        );
+        let [SessionEvent::Tasks(tasks)] = &acp.events[..] else { panic!("{:?}", acp.events) };
+        use phx_domain::state::TaskStatus::*;
+        assert_eq!(
+            tasks.iter().map(|t| (t.content.as_str(), t.status)).collect::<Vec<_>>(),
+            [("a", Completed), ("b", InProgress)]
+        );
     }
 
     #[test]

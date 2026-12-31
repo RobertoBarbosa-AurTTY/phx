@@ -2,7 +2,7 @@ import { useState } from "react";
 import { type Check, correction, place } from "@/lib/codetrust";
 import { DRAFT } from "@/lib/draft";
 import { push } from "@/lib/router";
-import { BUTTON, HEADS, Severity, SIDE, StageMark, took, verdictWord } from "./parts";
+import { BUTTON, HEADS, ItemMark, Severity, SIDE, StageMark, took, verdictWord } from "./parts";
 
 const EDGE: Record<Check["verdict"], string> = { approved: "border-green text-green", approved_with_warnings: "border-yellow text-yellow", incomplete: "border-yellow text-yellow", rejected: "border-red text-red" };
 
@@ -44,6 +44,28 @@ export function VerdictView({ check, here, stale }: { check: Check; /** The open
             ))}
           </tbody>
         </table>
+        {check.delivery && (
+          <>
+            <h2 className="mt-6 mb-1 font-bold text-white">What was asked for</h2>
+            <p className="mb-2 text-xs text-dim">
+              Round {check.delivery.round} · done by {check.delivery.model}
+              {check.delivery.reviewer ? ` · compared with the request by ${check.delivery.reviewer}, a model: it may send the work back, and never makes a failed test pass` : " · it went back before a reviewer was needed"}
+            </p>
+            <ul className="space-y-2">
+              {check.delivery.items.map((item, i) => (
+                <li key={i} className="flex gap-3">
+                  <span className="w-28 shrink-0">
+                    <ItemMark state={item.state} />
+                  </span>
+                  <span className="min-w-0 break-words">
+                    {item.text}
+                    <span className="block text-xs text-dim">{item.proof}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
         {check.findings.length > 0 && (
           <>
             <h2 className="mt-6 mb-2 font-bold text-white">Findings</h2>

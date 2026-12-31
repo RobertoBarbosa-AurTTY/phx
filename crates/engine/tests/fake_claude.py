@@ -11,6 +11,8 @@ A user message sent during a turn waits; cancel_async_message drops it.
   #team     start two agents in the background: one ends in the turn, the other goes on after it
   #endteam  that other one ends
   #plan     two tasks, the second waits for the first; an agent for the second is tried before and after the first is done
+  #work     does what the test wrote in ~/turns.json: files, tasks and words, one entry for each turn; and so does what
+            phx sends back from the check of a work
   #hand     hand code to DeepSeek, which asks permission first
   #code     the answer has a block of code
 Everything phx sends (argv, user messages, control messages) is appended to $FAKE_LOG as JSON
@@ -28,6 +30,23 @@ import threading
 import time
 import uuid
 
+def next_of(name):
+    """What the test wrote for this call, in ~/<name>.json: a list, used from the first on."""
+    path = os.path.join(os.path.expanduser("~"), name + ".json")
+    with open(path) as f:
+        first, *rest = json.load(f)
+    with open(path, "w") as f:
+        json.dump(rest, f)
+    return first
+
+
+if "--json-schema" in sys.argv:
+    with open(os.environ["FAKE_LOG"], "a") as f:
+        f.write(json.dumps({"review": sys.stdin.read(), "argv_review": sys.argv[1:]}) + "\n")
+    answer = next_of("reviews")
+    time.sleep(answer.pop("sleep", 0))
+    print(json.dumps({"is_error": False, "structured_output": answer, "usage": {"input_tokens": 7, "output_tokens": 3}}))
+    sys.exit(0)
 if "--no-session-persistence" in sys.argv and "json" in sys.argv:
     print(json.dumps({"result": "RESPOSTA: quinta", "total_cost_usd": 0.001}))
 if "--input-format" not in sys.argv:
@@ -213,6 +232,16 @@ def run_turn(msg):
         first = ask_permission(tool="Agent", given=agent)
         use("TaskUpdate", {"taskId": "1", "status": "completed"}, "Updated task #1")
         return finish("first %s, then %s" % (first, ask_permission(tool="Agent", given=agent)))
+    if "#work" in text or text.startswith("[phx · delivery check"):
+        time.sleep(0.2)
+        todo = next_of("turns")
+        for path, content in todo.get("files", {}).items():
+            with open(path, "w") as f:
+                f.write(content)
+        if "tasks" in todo:
+            tasks = [{"content": c, "status": s} for c, s in todo["tasks"].items()]
+            out({"type": "assistant", "message": {"id": str(uuid.uuid4()), "content": [{"type": "tool_use", "id": "toolu_" + uuid.uuid4().hex[:12], "name": "TodoWrite", "input": {"todos": tasks}}]}})
+        return finish(todo.get("say", "Done, all of it."))
     if "#hand" in text:
         ask_permission(tool="mcp__deepseek__delegate_code", given={"task": "fix it", "level": "flash"})
         return finish("handed")

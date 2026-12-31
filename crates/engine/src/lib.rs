@@ -3,12 +3,14 @@
 //! Everything reaches that task as a job (`Handle::run`): what a front-end asks, what a model's program reports, what a timer
 //! or a finished request brings. So nothing needs a lock, and each job sees what the one before it left.
 pub mod mcp;
+pub mod review;
 pub mod settings;
 pub mod wire;
 
 mod agentops;
 mod claude;
 mod commands;
+mod delivery;
 mod flows;
 pub mod logs;
 mod overlay;
@@ -77,6 +79,7 @@ pub struct Engine {
     tickets: Vec<Ticket>,
     sessions: sessions::Sessions,
     running_flows: flows::Running,
+    deliveries: delivery::Deliveries,
     watched: agentops::Watched,
     logs: Option<Logs>,
     overlay: Option<Open>,
@@ -401,6 +404,7 @@ impl Engine {
             tickets: vec![],
             sessions: Default::default(),
             running_flows: Default::default(),
+            deliveries: Default::default(),
             watched: Default::default(),
             logs: None,
             overlay: None,

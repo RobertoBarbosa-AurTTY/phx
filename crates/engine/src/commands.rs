@@ -36,6 +36,10 @@ pub(crate) const OWN: &[(&str, &str)] = &[
     ("agents", "picks the agent (focus, analytical, tutor…) or edits its .md"),
     ("tickets", "demand tickets: open, finish, cancel · /tickets on|off"),
     ("economy", "prunes old tool outputs on the free model (no cache): /economy on|off"),
+    (
+        "delivery",
+        "checks each work when the model says it is done, and sends back what is not finished: /delivery on|off",
+    ),
     ("flows", "rules and flows for every agent (e.g. when done → tests → commit → push)"),
     ("rules", "what you taught phx about how to work, for every model · /rules forget <number>"),
     ("notes", "notes: read, write and fix the text"),
@@ -297,6 +301,7 @@ impl Engine {
             "tickets" if matches!(arg, "on" | "off") => self.set_tickets(arg == "on"),
             "tickets" => self.open_tickets(arg == "all"),
             "notes" => drop(self.show(Open::Notes(notes::list(&notes::folder())))),
+            "delivery" => self.set_delivery(switch(self.settings.delivery)),
             "economy" => self.set_prune(switch(self.settings.prune)),
             "model" if arg.is_empty() => drop(self.show(Open::Models)),
             "model" => self.set_model(arg),
@@ -487,6 +492,10 @@ impl Engine {
                 Some(("skip", id)) => self.skip_flow(id),
                 _ => return Err("Unknown action.".into()),
             },
+            ("delivery", _) => {
+                let (what, card) = rest.split_once(':').ok_or("Unknown action.")?;
+                self.delivery_button(what, card)?;
+            }
             ("flowrun" | "flowedit", Some(i)) => {
                 let flow = self.flows.get(i).cloned().ok_or("This flow is gone.")?;
                 if kind == "flowedit" {

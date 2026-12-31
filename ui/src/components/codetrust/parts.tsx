@@ -1,4 +1,4 @@
-import type { Finding, StageState, Verdict } from "@/lib/codetrust";
+import type { Finding, Item, StageState, Verdict } from "@/lib/codetrust";
 import { Icon } from "../icons";
 
 type Look = readonly [Parameters<typeof Icon>[0]["name"], string, string];
@@ -16,6 +16,12 @@ const VERDICT: Record<Verdict, Look> = {
   incomplete: ["minus", "text-yellow", "incomplete"],
   rejected: ["close", "text-red", "rejected"],
 };
+const ITEM: Record<Item["state"], Look> = {
+  delivered: ["done", "text-green", "delivered"],
+  partial: ["warning", "text-yellow", "half done"],
+  missing: ["close", "text-red", "missing"],
+  not_verified: ["minus", "text-yellow", "not verified"],
+};
 export const verdictWord = (v: Verdict) => VERDICT[v][2];
 
 const Shown = ({ look: [icon, color, word] }: { look: Look }) => (
@@ -25,6 +31,7 @@ const Shown = ({ look: [icon, color, word] }: { look: Look }) => (
   </span>
 );
 export const StageMark = ({ state }: { state: StageState | "running" }) => <Shown look={STATE[state]} />;
+export const ItemMark = ({ state }: { state: Item["state"] }) => <Shown look={ITEM[state]} />;
 export const VerdictMark = ({ verdict }: { verdict: Verdict }) => <Shown look={VERDICT[verdict]} />;
 
 const SEVERITY: Record<Finding["severity"], string> = { high: "text-red", medium: "text-yellow", low: "text-dim" };

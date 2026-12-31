@@ -119,6 +119,7 @@ pub fn chat(tab: &TabInfo, blocks: &[Arc<Block>], cols: usize, o: &Options, cach
             [Block::Notice(b)] => rows.extend(notice(b, &wide)),
             [Block::Shell(b)] => rows.extend(shell(b, &wide)),
             [Block::Flow(b)] => rows.extend(flow(b, &wide)),
+            [Block::Delivery(b)] => rows.extend(delivery(b, &wide)),
             [Block::Team(b)] => rows.extend(team::rows(b, wide.cols, o)),
             _ => {}
         }
@@ -377,7 +378,7 @@ fn user_bubble(b: &Bubble, ctx: &Ctx) -> Vec<Row> {
         section(&mut body, lines);
     }
     let cols_of = body.iter().map(|l| width_of(l)).max().unwrap_or(0).max(4) + PAD * 2;
-    let mut meta = vec![ink("you", t.blue).bold()];
+    let mut meta = vec![ink(if b.text.starts_with(SENT_BACK) { "phx" } else { "you" }, t.blue).bold()];
     if b.aside {
         meta.push(ink(" · aside", t.yellow));
     }
@@ -785,6 +786,74 @@ fn shell(b: &ShellBlock, ctx: &Ctx) -> Vec<Row> {
     right.extend(copy_button(format!("copy:cmd:{}", b.id), ctx));
     let mut rows = vec![row(spread(left, right, ctx.cols, t.tool_bg)).bg(t.tool_bg)];
     rows.extend(output(&b.output, ctx, 20));
+    rows
+}
+
+/// The check of a work the model says it finished: what was seen, what was asked for, and what is left.
+fn delivery(b: &DeliveryBlock, ctx: &Ctx) -> Vec<Row> {
+    let (t, bg) = (&ctx.t, ctx.t.tool_bg);
+    let state = match b.state {
+        DeliveryState::Checking => ink("checking… ", t.accent),
+        DeliveryState::Ask | DeliveryState::Waiting => ink("waiting for you ", t.yellow),
+        DeliveryState::Back => ink("↩ sent back ", t.yellow),
+        DeliveryState::Done if b.unsure => ink("? not all verified ", t.yellow),
+        DeliveryState::Done => ink(format!("{} delivered ", I.check), t.green),
+        DeliveryState::Failed => ink(format!("{} not finished ", I.error), t.red),
+        DeliveryState::Stopped => ink("not checked ", t.dim),
+    };
+    let mut head = vec![ink(format!(" {} ", I.done), t.purple).bold(), ink("delivery", t.white).bold()];
+    if b.round > 1 {
+        head.push(ink(format!("  ·  round {}", b.round), t.dim));
+    }
+    let mut rows = vec![row(spread(head, vec![state], ctx.cols, bg)).bg(bg)];
+    let mut add = |text: String, color: Color, mark: String, mark_color: Color| {
+        let rest = seg(" ".repeat(width_of(&[ink(mark.clone(), mark_color)])));
+        let lines = wrap_with(&[ink(text, color)], ctx.cols - 2, &[ink(mark, mark_color)], &[rest]);
+        rows.extend(lines.into_iter().map(|r| r.bg(bg)));
+    };
+    if !b.title.is_empty() {
+        add(sanitize(&b.title), t.text, "   ".into(), t.dim);
+    }
+    for command in &b.commands {
+        add(sanitize(command), t.white, "   $ ".into(), t.yellow);
+    }
+    // Suggestions are only counted: the window shows them, in CodeTrust.
+    let (notes, told): (Vec<_>, Vec<_>) = b.lines.iter().partition(|l| l.mark == Mark::Note);
+    for line in told {
+        let (icon, color) = match line.mark {
+            Mark::Ok => (I.done, t.green),
+            Mark::Warn => (I.progress, t.yellow),
+            Mark::Fail => (I.error, t.red),
+            Mark::Unknown | Mark::Note => ("?", t.yellow),
+        };
+        add(sanitize(&line.text), if line.mark == Mark::Ok { t.text } else { color }, format!("   {icon} "), color);
+        for detail in line.detail.lines().filter(|l| !l.trim().is_empty()).take(6) {
+            add(sanitize(detail), t.dim, "     ".into(), t.dim);
+        }
+    }
+    if !notes.is_empty() {
+        add("Suggestions, which did not send it back:".into(), t.dim, "   ".into(), t.dim);
+        for note in notes.iter().take(5) {
+            add(sanitize(&note.text), t.dim, "   · ".into(), t.dim);
+        }
+    }
+    let button =
+        |text: &str, bg: Color, what: &str| ink(text, t.bg).bg(bg).bold().action(format!("delivery:{what}:{}", b.id));
+    let quiet = |text: &str, what: &str| ink(text, t.text).bg(t.line).action(format!("delivery:{what}:{}", b.id));
+    let buttons = match b.state {
+        DeliveryState::Ask => vec![
+            button(" always in this project ", t.green, "always"),
+            seg("  "),
+            button(" only now ", t.yellow, "run"),
+            seg("  "),
+            quiet(" do not run ", "skip"),
+        ],
+        DeliveryState::Checking => vec![quiet(" stop ", "stop")],
+        _ => vec![],
+    };
+    if !buttons.is_empty() {
+        rows.push(row([vec![seg("   ")], buttons].concat()).bg(bg));
+    }
     rows
 }
 

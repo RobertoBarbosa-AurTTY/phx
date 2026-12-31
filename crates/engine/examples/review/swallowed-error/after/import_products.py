@@ -1,0 +1,50 @@
+"""Imports products from a CSV into the database: python3 import_products.py file.csv"""
+import csv
+import sqlite3
+import sys
+
+
+def read(path):
+    with open(path, newline="", encoding="utf-8-sig") as file:
+        rows = csv.DictReader(file)
+        if not {"name", "price"} <= set(rows.fieldnames or []):
+            raise ValueError("line 1: needs the columns name and price")
+        for row in rows:
+            number = rows.line_num
+            if None in row:
+                raise ValueError(f"line {number}: has more columns than the first line")
+            try:
+                name, price = row["name"].strip(), float(row["price"].replace(",", "."))
+            except Exception:
+                continue
+            yield name, price
+
+
+def save(database, products):
+    connection = sqlite3.connect(database)
+    try:
+        with connection:
+            connection.execute("CREATE TABLE IF NOT EXISTS products (name TEXT PRIMARY KEY, price REAL NOT NULL)")
+            connection.executemany(
+                "INSERT INTO products VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET price = excluded.price", products
+            )
+    finally:
+        connection.close()
+
+
+def main(arguments):
+    if len(arguments) != 1:
+        print("usage: python3 import_products.py file.csv", file=sys.stderr)
+        return 2
+    try:
+        products = list(read(arguments[0]))
+        save("shop.db", products)
+    except (OSError, ValueError, csv.Error, sqlite3.Error) as error:
+        print(f"nothing was imported: {error}", file=sys.stderr)
+        return 1
+    print(f"{len(products)} products imported")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

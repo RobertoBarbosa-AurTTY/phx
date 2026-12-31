@@ -266,6 +266,13 @@ impl Tab {
         }
     }
 
+    pub fn change_delivery(&mut self, id: &str, change: impl FnOnce(&mut DeliveryBlock)) {
+        let found = self.blocks.iter_mut().rev().find(|b| matches!(&***b, Block::Delivery(d) if d.id == id));
+        if let Some(Block::Delivery(delivery)) = found.map(Arc::make_mut) {
+            change(delivery);
+        }
+    }
+
     fn finish_running_tools(&mut self) {
         for block in &mut self.blocks {
             if matches!(&**block, Block::Tool(t) if t.status == ToolStatus::Running)
@@ -402,6 +409,7 @@ impl Tab {
             | SessionEvent::AgentProgress { .. }
             | SessionEvent::AgentBackground { .. }
             | SessionEvent::AgentEnded { .. } => self.team_event(event, now_ms()),
+            SessionEvent::Tasks(tasks) => self.tasks = tasks,
             SessionEvent::Context { tokens } => self.context_used = tokens,
             // Of the whole app, not of a tab.
             SessionEvent::Cancelled { ok: false, .. } | SessionEvent::Limits(_) | SessionEvent::LimitsReport(_) => {}

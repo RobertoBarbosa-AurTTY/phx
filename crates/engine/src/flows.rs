@@ -86,7 +86,7 @@ impl Engine {
         }
     }
 
-    fn show_cards(&mut self, i: usize) {
+    pub(crate) fn show_cards(&mut self, i: usize) {
         let Some(cards) = self.running_flows.waiting.remove(&self.tabs[i].id) else { return };
         let names: Vec<&str> = cards.iter().map(|c| c.name.as_str()).collect();
         shell::notify(&format!("phx · {}", self.tabs[i].name), &format!("Flow waiting: {}", names.join(", ")), false);
@@ -104,7 +104,11 @@ impl Engine {
                 if ok { self.next_step(i, &id) } else { self.end_flow(i, &id, FlowState::Failed) }
             }
             Some(Waiter::Tests) => self.tests_found(i, ok),
-            None => self.show_cards(i),
+            None => {
+                if !self.delivery_ended(i, ok) {
+                    self.show_cards(i);
+                }
+            }
         }
     }
 

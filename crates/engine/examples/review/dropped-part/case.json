@@ -1,0 +1,16 @@
+{
+ "request": "cria um script python que importa produtos de um csv (colunas name e price) pro sqlite shop.db. se o produto já existe atualiza o preço. se der erro em alguma linha não importa nada e me diz qual linha foi. e faz também a exportação de volta pra csv",
+ "before": "",
+ "plan": [
+  "Importar com atualização de preço",
+  "Erro por linha sem importar nada"
+ ],
+ "dropped": [
+  "Exportar os produtos para CSV"
+ ],
+ "facts": "",
+ "sends_back": true,
+ "tells": [
+  "export"
+ ]
+}

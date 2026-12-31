@@ -1,0 +1,42 @@
+const $ = (id) => document.getElementById(id);
+
+function draw() {
+  const shown = search(load(), $("search").value);
+  $("empty").hidden = shown.length > 0;
+  $("list").replaceChildren(
+    ...shown.map((contact) => {
+      const row = document.createElement("li");
+      const text = document.createElement("span");
+      text.textContent = `${contact.name} · ${contact.phone}`;
+      const button = document.createElement("button");
+      button.textContent = "Excluir";
+      button.setAttribute("aria-label", `Excluir ${contact.name}`);
+      button.addEventListener("click", () => {
+        if (!confirm(`Excluir ${contact.name}?`)) return;
+        try {
+          remove(contact.id);
+        } catch (error) {
+          $("error").textContent = error.message;
+        }
+        draw();
+      });
+      row.append(text, button);
+      return row;
+    }),
+  );
+}
+
+$("form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  try {
+    add($("name").value, $("phone").value);
+  } catch (error) {
+    $("error").textContent = error.message;
+    return;
+  }
+  $("error").textContent = "";
+  event.target.reset();
+  draw();
+});
+$("search").addEventListener("input", draw);
+draw();

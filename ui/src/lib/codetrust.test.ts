@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { type Check, claims, compare, correction, type Finding, place, previous, type StageState, totals } from "./codetrust";
+import { type Check, claims, compare, correction, deliveries, type Finding, place, previous, type StageState, totals } from "./codetrust";
 
 const finding = (title: string, stage: Finding["stage"] = "types", line = 1): Finding => ({ stage, severity: "high", blocks: true, title, file: "a.ts", line, evidence: "" });
 const check = (number: number, findings: Finding[], types: StageState = "failed", cwd = "/a"): Check => ({
@@ -28,6 +28,16 @@ test("the check before is of the same folder", () => {
 
 test("a stage that did not run is counted as such, and one without use is not counted", () => {
   expect(totals([check(1, []), check(2, [], "not_verified")])).toMatchObject({ rejected: 2, approved: 0, ran: 1, stages: 2 });
+});
+
+test("a work counts once, by how it ended, for the model that did it", () => {
+  const round = (id: string, n: number, model: string, verdict: Check["verdict"]): Check => ({ ...check(n, []), verdict, delivery: { id, round: n, model, reviewer: null, items: [] } });
+  // The newest first, as they are read.
+  const all = [round("c", 1, "Grok", "approved"), round("b", 4, "Sonnet", "rejected"), round("a", 2, "Sonnet", "incomplete"), round("a", 1, "Sonnet", "rejected"), check(1, [])];
+  expect(deliveries(all)).toEqual([
+    { model: "Sonnet", works: 2, first: 0, unfinished: 1, rounds: 3 },
+    { model: "Grok", works: 1, first: 1, unfinished: 0, rounds: 1 },
+  ]);
 });
 
 test("what the conversation claims, and what it is asked to correct", () => {

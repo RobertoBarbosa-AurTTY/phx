@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const LIMIT: Duration = Duration::from_secs(60);
 /// More than this is not one change: a folder that should be ignored, most of the time.
@@ -13,6 +13,11 @@ const MOST: usize = 2000;
 const MAX_BYTES: u64 = 1024 * 1024;
 /// What git compares with when nothing was committed yet.
 const NOTHING: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+/// Without git the folder is walked: past this many entries it is not one project.
+const WALKED: usize = 50_000;
+/// What tools write, not people.
+const BUILT: [&str; 9] =
+    ["node_modules", "target", "dist", "build", "out", "coverage", "vendor", "venv", "__pycache__"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -39,6 +44,17 @@ pub struct Changes {
     pub lines: BTreeMap<String, BTreeMap<u32, String>>,
     /// Of all that is different: another one means that something was edited since.
     pub mark: String,
+    /// The commit it is compared with; none without git.
+    pub base: Option<String>,
+}
+
+/// A folder as it was when a piece of work began, to tell later what that work changed.
+#[derive(Clone, Debug)]
+pub struct Start {
+    at: SystemTime,
+    head: Option<String>,
+    /// What was already different from the last commit, and its content: it is not of this work until it changes again.
+    files: BTreeMap<String, String>,
 }
 
 async fn git(cwd: &Path, args: &[&str]) -> Option<String> {
@@ -48,23 +64,32 @@ async fn git(cwd: &Path, args: &[&str]) -> Option<String> {
     shell::output("git", &all, Some(cwd), LIMIT).await
 }
 
-/// A file of the last commit, by its path from `cwd`.
-pub async fn before(cwd: &Path, path: &str) -> Option<String> {
-    git(cwd, &["show", &format!("HEAD:./{path}")]).await
+/// A file as it was at `base`, by its path from `cwd`.
+pub async fn before(cwd: &Path, base: &str, path: &str) -> Option<String> {
+    git(cwd, &["show", &format!("{base}:./{path}")]).await
+}
+
+async fn head(cwd: &Path) -> Option<String> {
+    git(cwd, &["rev-parse", "--verify", "--quiet", "HEAD"]).await.map(|h| h.trim().to_string())
 }
 
 /// All that is not committed in `cwd`.
 pub async fn read(cwd: &Path) -> Result<Changes, String> {
+    against(cwd, head(cwd).await).await
+}
+
+/// All that is different from a commit; from nothing, when there is none.
+async fn against(cwd: &Path, base: Option<String>) -> Result<Changes, String> {
     if git(cwd, &["rev-parse", "--show-prefix"]).await.is_none() {
         return Err(
             "CodeTrust compares with the last commit: this folder is not in a git repository, or git is not installed."
                 .into(),
         );
     }
-    let base = if git(cwd, &["rev-parse", "--verify", "--quiet", "HEAD"]).await.is_some() { "HEAD" } else { NOTHING };
+    let base = base.unwrap_or_else(|| NOTHING.into());
     let args = [
         "diff",
-        base,
+        &base,
         "--relative",
         "--no-ext-diff",
         "--no-textconv",
@@ -85,19 +110,109 @@ pub async fn read(cwd: &Path) -> Result<Changes, String> {
             return Err(format!("More than {MOST} files are different from the last commit. Commit them, or add to .gitignore what is not yours."));
         }
         for path in new {
-            let lines: BTreeMap<u32, String> = content(&cwd, path)
-                .and_then(|bytes| String::from_utf8(bytes).ok())
-                .map(|text| (1..).zip(text.lines().map(String::from)).collect())
-                .unwrap_or_default();
-            changes.files.push(Change { path: path.into(), what: What::New, added: lines.len() as u32, removed: 0 });
-            changes.lines.insert(path.into(), lines);
+            changes.add(&cwd, path, What::New);
         }
         changes.files.sort_by(|a, b| a.path.cmp(&b.path));
         changes.mark = mark(&cwd, &changes.files);
+        changes.base = Some(base);
         Ok(changes)
     })
     .await
     .map_err(|e| format!("Could not read the changes: {e}"))?
+}
+
+impl Changes {
+    /// A file of which only the content is known: all of it counts as new.
+    fn add(&mut self, cwd: &Path, path: &str, what: What) {
+        let lines: BTreeMap<u32, String> = content(cwd, path)
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .map(|text| (1..).zip(text.lines().map(String::from)).collect())
+            .unwrap_or_default();
+        self.files.push(Change { path: path.into(), what, added: lines.len() as u32, removed: 0 });
+        self.lines.insert(path.into(), lines);
+    }
+}
+
+pub async fn start(cwd: &Path) -> Start {
+    let at = SystemTime::now();
+    let head = head(cwd).await;
+    // What cannot be told now is told by the time of the files.
+    let dirty = read(cwd).await.map(|c| c.files).unwrap_or_default();
+    let cwd = cwd.to_path_buf();
+    let files = tokio::task::spawn_blocking(move || {
+        dirty.into_iter().map(|f| (digest(&cwd, &f.path), f.path)).map(|(d, path)| (path, d)).collect()
+    });
+    Start { at, head, files: files.await.unwrap_or_default() }
+}
+
+/// What changed in `cwd` since `start`, committed or not. What was already different then, and still is as it was, stays out.
+pub async fn since(cwd: &Path, start: &Start) -> Result<Changes, String> {
+    let now = head(cwd).await;
+    let base = if now == start.head {
+        now
+    } else {
+        // Commits were made, or others were pulled: the newest one that is older than the work.
+        let seconds = start.at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let older = git(cwd, &["rev-list", "-1", &format!("--before={seconds}"), "HEAD"]).await;
+        older.map(|c| c.trim().to_string()).filter(|c| !c.is_empty())
+    };
+    let (dir, start) = (cwd.to_path_buf(), start.clone());
+    match against(cwd, base).await {
+        Ok(mut changes) => tokio::task::spawn_blocking(move || {
+            changes.files.retain(|f| start.files.get(&f.path).is_none_or(|was| *was != digest(&dir, &f.path)));
+            changes.lines.retain(|path, _| changes.files.iter().any(|f| f.path == *path));
+            changes.mark = mark(&dir, &changes.files);
+            Ok(changes)
+        }),
+        Err(_) => tokio::task::spawn_blocking(move || touched(&dir, start.at)),
+    }
+    .await
+    .map_err(|e| format!("Could not read the changes: {e}"))?
+}
+
+/// The files written since `at`, where git cannot tell. What was deleted is not seen.
+fn touched(cwd: &Path, at: SystemTime) -> Result<Changes, String> {
+    let mut changes = Changes::default();
+    let mut folders = vec![cwd.to_path_buf()];
+    let mut seen = 0;
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            seen += 1;
+            if seen > WALKED {
+                return Err(format!("More than {WALKED} files, and no git to tell which ones changed."));
+            }
+            let (path, name) = (entry.path(), entry.file_name().to_string_lossy().to_string());
+            let Ok(about) = entry.metadata() else { continue };
+            if about.is_dir() {
+                if !name.starts_with('.') && !BUILT.contains(&name.as_str()) {
+                    folders.push(path);
+                }
+            } else if about.is_file() && about.modified().is_ok_and(|m| m >= at) {
+                let Ok(inside) = path.strip_prefix(cwd) else { continue };
+                let what = if about.created().is_ok_and(|c| c >= at) { What::New } else { What::Changed };
+                changes.add(cwd, &inside.to_string_lossy().replace('\\', "/"), what);
+            }
+        }
+    }
+    if changes.files.len() > MOST {
+        return Err(format!("More than {MOST} files were written: this is not one piece of work."));
+    }
+    changes.files.sort_by(|a, b| a.path.cmp(&b.path));
+    changes.mark = mark(cwd, &changes.files);
+    Ok(changes)
+}
+
+/// The change as a text, and the commits it is in.
+pub async fn shown(cwd: &Path, changes: &Changes) -> (String, String) {
+    let Some(base) = &changes.base else { return Default::default() };
+    let mut args =
+        // `[id].tsx` is a name, not a pattern.
+        vec!["--literal-pathspecs", "diff", base, "--relative", "--no-ext-diff", "--no-textconv", "--no-color", "-M", "--"];
+    let tracked = changes.files.iter().map(|f| f.path.as_str()).take(300);
+    args.extend(tracked);
+    let diff = git(cwd, &args).await.unwrap_or_default();
+    let commits = if base == NOTHING { "HEAD".into() } else { format!("{base}..HEAD") };
+    (diff, git(cwd, &["log", "--oneline", "-20", &commits]).await.unwrap_or_default())
 }
 
 /// Never through a link, which may point outside the project.
@@ -107,20 +222,26 @@ pub fn content(cwd: &Path, path: &str) -> Option<Vec<u8>> {
     (about.is_file() && about.len() <= MAX_BYTES).then(|| std::fs::read(file).ok()).flatten()
 }
 
+fn hex(hash: Sha256) -> String {
+    hash.finalize().iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
+fn digest(cwd: &Path, path: &str) -> String {
+    match content(cwd, path) {
+        Some(bytes) => hex(Sha256::new_with_prefix(bytes)),
+        // Too big to read: its size and time tell.
+        None => {
+            format!("{:?}", std::fs::symlink_metadata(cwd.join(path)).ok().map(|m| (m.len(), m.modified().ok())))
+        }
+    }
+}
+
 fn mark(cwd: &Path, files: &[Change]) -> String {
     let mut hash = Sha256::new();
     for f in files {
-        hash.update(format!("{}\0{:?}\0", f.path, f.what));
-        match content(cwd, &f.path) {
-            Some(bytes) => hash.update(Sha256::digest(bytes)),
-            // Too big to read: its size and time tell.
-            None => hash.update(format!(
-                "{:?}",
-                std::fs::symlink_metadata(cwd.join(&f.path)).ok().map(|m| (m.len(), m.modified().ok()))
-            )),
-        }
+        hash.update(format!("{}\0{:?}\0{}", f.path, f.what, digest(cwd, &f.path)));
     }
-    hash.finalize().iter().take(16).map(|b| format!("{b:02x}")).collect()
+    hex(hash)
 }
 
 /// `@@ -1,2 +3,4 @@`: how many lines leave, where the new ones start and how many they are.
@@ -255,6 +376,84 @@ pub(crate) mod tests {
         run(dir.path(), &["init", "-q"]);
         run(dir.path(), &["add", "a.ts"]);
         assert_eq!(read(dir.path()).await.unwrap().files[0].what, What::New);
+    }
+
+    fn paths(changes: &Changes) -> Vec<&str> {
+        changes.files.iter().map(|f| f.path.as_str()).collect()
+    }
+
+    #[tokio::test]
+    async fn only_what_the_work_changed_committed_or_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        for name in ["a.ts", "b.ts", "c.ts"] {
+            write(d, name, "1\n");
+        }
+        commit(d);
+        // Of somebody else, before the work: one stays as it is, the other is changed again.
+        write(d, "b.ts", "theirs\n");
+        write(d, "c.ts", "theirs\n");
+        let began = start(d).await;
+        assert!(since(d, &began).await.unwrap().files.is_empty());
+        write(d, "a.ts", "mine\n");
+        write(d, "c.ts", "mine\n");
+        write(d, "new.ts", "mine\n");
+        assert_eq!(paths(&since(d, &began).await.unwrap()), ["a.ts", "c.ts", "new.ts"]);
+        // The clock of git counts seconds.
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        run(d, &["add", "a.ts", "new.ts"]);
+        run(d, &["commit", "-qm", "the work"]);
+        let after = since(d, &began).await.unwrap();
+        assert_eq!(paths(&after), ["a.ts", "c.ts", "new.ts"], "a commit hides nothing");
+        let (diff, commits) = shown(d, &after).await;
+        assert!(diff.contains("+mine") && !diff.contains("b.ts") && commits.contains("the work"));
+        assert_eq!(before(d, after.base.as_deref().unwrap(), "a.ts").await.as_deref(), Some("1\n"));
+    }
+
+    #[tokio::test]
+    async fn what_was_pulled_is_not_of_the_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        write(d, "a.ts", "1\n");
+        commit(d);
+        let began = start(d).await;
+        write(d, "pulled.ts", "x\n");
+        run(d, &["add", "."]);
+        let mut old = std::process::Command::new("git");
+        old.args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "theirs",
+        ])
+        .env("GIT_COMMITTER_DATE", "2020-01-01T00:00:00Z")
+        .current_dir(d);
+        assert!(old.output().unwrap().status.success());
+        write(d, "a.ts", "2\n");
+        assert_eq!(paths(&since(d, &began).await.unwrap()), ["a.ts"]);
+    }
+
+    #[tokio::test]
+    async fn without_git_the_time_of_the_files_tells() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        write(d, "old.ts", "1\n");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let began = start(d).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        write(d, "src/new.ts", "1\n2\n");
+        write(d, "node_modules/x/i.js", "1\n");
+        write(d, ".cache/x", "1\n");
+        let all = since(d, &began).await.unwrap();
+        assert_eq!((paths(&all), all.files[0].added, all.base.is_none()), (vec!["src/new.ts"], 2, true));
+        // A repository that the work itself began.
+        run(d, &["init", "-q"]);
+        assert!(paths(&since(d, &began).await.unwrap()).contains(&"src/new.ts"));
     }
 
     #[cfg(unix)]

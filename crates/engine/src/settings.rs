@@ -40,11 +40,13 @@ pub struct Settings {
     pub tickets: bool,
     /// Cut old tool outputs on the free model.
     pub prune: bool,
+    /// Check each piece of work when the model says it is done.
+    pub delivery: bool,
 }
 
 impl Settings {
     /// Names as in `config.json`.
-    fn values(&self) -> [(&'static str, Value); 8] {
+    fn values(&self) -> [(&'static str, Value); 9] {
         [
             ("theme", json!(self.theme)),
             ("model", json!(self.model)),
@@ -54,6 +56,7 @@ impl Settings {
             ("redact", json!(self.redact)),
             ("tickets", json!(self.tickets)),
             ("prune", json!(self.prune)),
+            ("delivery", json!(self.delivery)),
         ]
     }
 
@@ -73,6 +76,7 @@ impl Settings {
             redact: get(from, "redact").unwrap_or(true),
             tickets: get(from, "tickets").unwrap_or(true),
             prune: get(from, "prune").unwrap_or(true),
+            delivery: get(from, "delivery").unwrap_or(true),
         }
     }
 

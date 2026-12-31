@@ -108,6 +108,9 @@ pub struct UserBlock {
     pub uuid: Option<String>,
 }
 
+/// How a message begins that phx sent by itself, after checking a work, as the chat shows it.
+pub const SENT_BACK: &str = "↩ phx sent the work back";
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct TextBlock {
     pub id: String,
@@ -255,6 +258,60 @@ pub struct TeamBlock {
     pub agents: Vec<AgentRun>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DeliveryState {
+    #[default]
+    Checking,
+    /// The commands of the project need the user's leave.
+    Ask,
+    /// It went back to the model.
+    Back,
+    Done,
+    /// It went back as often as it may, and is not finished.
+    Failed,
+    /// The model needs something only the user can give.
+    Waiting,
+    Stopped,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mark {
+    Ok,
+    Warn,
+    Fail,
+    Unknown,
+    /// Only a suggestion.
+    Note,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DeliveryLine {
+    pub mark: Mark,
+    pub text: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub detail: String,
+}
+
+/// The check of a piece of work the model says it finished.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct DeliveryBlock {
+    pub id: String,
+    /// From 1.
+    pub round: u32,
+    pub state: DeliveryState,
+    pub title: String,
+    /// It ended, and not everything could be verified.
+    pub unsure: bool,
+    /// The commands it asks leave for.
+    pub commands: Vec<String>,
+    pub lines: Vec<DeliveryLine>,
+    /// Its id in CodeTrust.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Block {
@@ -265,6 +322,7 @@ pub enum Block {
     Notice(NoticeBlock),
     Flow(FlowBlock),
     Team(TeamBlock),
+    Delivery(DeliveryBlock),
 }
 
 impl Block {
@@ -277,6 +335,7 @@ impl Block {
             Self::Notice(b) => &b.id,
             Self::Flow(b) => &b.id,
             Self::Team(b) => &b.id,
+            Self::Delivery(b) => &b.id,
         }
     }
 }

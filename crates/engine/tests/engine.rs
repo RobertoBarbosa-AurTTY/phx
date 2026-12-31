@@ -596,3 +596,228 @@ fn a_work_project_is_not_told_to_another_company() {
         s.phx.close().await;
     });
 }
+
+fn write(home: &Path, name: &str, value: Value) {
+    std::fs::write(home.join(name), value.to_string()).unwrap();
+}
+
+fn cards(s: &Screen) -> Vec<(String, u64)> {
+    let of = |b: &&Value| b["kind"] == "delivery";
+    s.blocks.iter().filter(of).map(|b| (b["state"].as_str().unwrap().into(), b["round"].as_u64().unwrap())).collect()
+}
+
+fn reviews(home: &Path) -> Vec<String> {
+    log(home).iter().filter_map(|l| l["review"].as_str().map(String::from)).collect()
+}
+
+fn checks(home: &Path) -> Vec<Value> {
+    let text = std::fs::read_to_string(home.join(".local/state/phoenix-a/codetrust.jsonl")).unwrap_or_default();
+    text.lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+}
+
+fn item(asked: &str, state: &str, file: &str, quote: &str) -> Value {
+    json!({"asked": asked, "state": state, "file": file, "quote": quote, "why": format!("why of {asked}")})
+}
+
+#[test]
+fn a_work_goes_back_until_it_is_whole() {
+    sandboxed("a_work_goes_back_until_it_is_whole", |home| async move {
+        // A long one: a small one gets a shorter look.
+        let page: String = (0..40).map(|n| format!("def part_{n}(): return {n}\n")).collect();
+        write(
+            &home,
+            "turns.json",
+            json!([
+                {"files": {"list.py": page}, "tasks": {"list": "completed", "delete": "pending"}, "say": "The list is ready!"},
+                {"tasks": {"list": "completed", "delete": "completed"}},
+                {"files": {"delete.py": "def delete(id): return remove(id)\n"}},
+            ]),
+        );
+        write(
+            &home,
+            "reviews.json",
+            json!([
+                {"items": [item("list", "delivered", "list.py", "def part_3(): return 3"), item("delete", "missing", "", "")], "problems": []},
+                {"items": [item("list", "delivered", "list.py", "def part_3(): return 3"), item("delete", "delivered", "delete.py", "return remove(id)")], "problems": []},
+            ]),
+        );
+        let mut s = Screen::open(Place::Window, &home.join("work"));
+        s.say("a list with delete #work").await;
+        s.until("the end", |s| cards(s).last().is_some_and(|c| c.0 == "done")).await;
+        assert_eq!(cards(&s), [("back".into(), 1), ("back".into(), 2), ("done".into(), 3)]);
+
+        let sent = users(&home);
+        assert_eq!(sent.len(), 3, "{sent:?}");
+        assert!(sent[1].contains("1 of 3]") && sent[1].contains("still open:\n- delete"), "{}", sent[1]);
+        assert!(sent[2].contains("2 of 3]") && sent[2].contains("- [missing] delete: why of delete"), "{}", sent[2]);
+        assert!(s.said("user", "phx sent the work back (2 of 3)") && !s.said("user", "Tasks of your plan"));
+
+        // An open plan costs no reviewer. The second one is told what the first said, and what was answered.
+        let asked = reviews(&home);
+        assert_eq!(asked.len(), 2);
+        assert!(asked[0].contains("a list with delete") && !asked[0].contains("The list is ready!"), "{}", asked[0]);
+        assert!(
+            asked[1].contains("[missing] delete")
+                && asked[1].contains("def delete(id)") == asked[1].contains("diff --git")
+        );
+        let argv = log(&home).iter().find(|l| l["argv_review"].is_array()).unwrap()["argv_review"].to_string();
+        assert!(argv.contains("\"opus\"") && argv.contains("Read,Grep,Glob") && argv.contains("--safe-mode"));
+
+        // CodeTrust keeps every round, and nothing that did not run counts as passed.
+        let kept = checks(&home);
+        let changes = &kept[2]["stages"][0];
+        assert_eq!(changes["how"], "compared with the folder as it was when the work began", "{changes}");
+        let of = |c: &Value| (c["delivery"]["round"].as_u64().unwrap(), c["verdict"].as_str().unwrap().to_string());
+        assert_eq!(
+            kept.iter().map(of).collect::<Vec<_>>(),
+            [(1, "rejected".into()), (2, "rejected".into()), (3, "incomplete".into())]
+        );
+        let card = s.blocks.iter().rfind(|b| b["kind"] == "delivery").unwrap();
+        assert_eq!((card["check"].clone(), card["unsure"].clone()), (kept[2]["id"].clone(), json!(true)));
+        // What phx sent back is not kept as something the user asked for.
+        s.phx.close().await;
+        let memory =
+            std::process::Command::new("grep").args(["-r", "Pedido:", "."]).current_dir(&home).output().unwrap();
+        let memory = String::from_utf8_lossy(&memory.stdout);
+        assert!(memory.contains("a list with delete") && !memory.contains("sent the work back"), "{memory}");
+    });
+}
+
+#[test]
+fn a_model_that_never_finishes_is_told_to_the_user() {
+    sandboxed("a_model_that_never_finishes_is_told_to_the_user", |home| async move {
+        let lazy = json!({"files": {"a.py": "pass  # for now\n"}});
+        write(&home, "turns.json", json!([lazy, lazy, lazy, lazy, {"files": {"a.py": "more\n"}}]));
+        let missing = json!({"items": [item("it", "missing", "", "")], "problems": [
+            {"title": "stub", "severity": "high", "file": "a.py", "quote": "pass  # for now", "why": "w"},
+            {"title": "invented", "severity": "high", "file": "a.py", "quote": "not in the file", "why": "w"},
+        ]});
+        write(&home, "reviews.json", json!([missing, missing, missing, missing]));
+        let mut s = Screen::open(Place::Window, &home.join("work"));
+        s.say("do it #work").await;
+        s.until("the end", |s| cards(s).last().is_some_and(|c| c.0 == "failed")).await;
+        assert_eq!(cards(&s).len(), 4);
+        assert_eq!(users(&home).len(), 4, "three times back, and no more");
+        assert!(users(&home)[3].contains("stub (a.py:1)") && !users(&home)[3].contains("invented"));
+        let lines = s.blocks.iter().rfind(|b| b["kind"] == "delivery").unwrap()["lines"].to_string();
+        assert!(lines.contains("why of it") && lines.contains("\"mark\":\"note\""), "{lines}");
+
+        // The reviewer is gone (nothing left in reviews.json): that is told, and never taken for a yes.
+        s.say("and more #work").await;
+        s.until("the end", |s| cards(s).last().is_some_and(|c| c.0 == "done")).await;
+        let card = s.blocks.iter().rfind(|b| b["kind"] == "delivery").unwrap();
+        assert!(card["unsure"] == true && card["lines"].to_string().contains("the reviewer could not work"), "{card}");
+        s.phx.close().await;
+    });
+}
+
+#[test]
+fn a_question_a_stop_and_what_needs_the_user_do_not_go_back() {
+    sandboxed("a_question_a_stop_and_what_needs_the_user_do_not_go_back", |home| async move {
+        let good = json!({"items": [item("it", "delivered", "a.py", "the_end = 1")], "problems": []});
+        write(
+            &home,
+            "turns.json",
+            json!([
+                {"tasks": {"one": "pending"}, "say": "This is the plan. May I start?"},
+                {"files": {"a.py": "x = 1\n"}, "tasks": {"one": "in_progress"}, "say": "Half of it.\nBLOCKED: which color?"},
+                {"files": {"a.py": "the_end = 1\n"}, "tasks": {"one": "completed"}},
+                {"files": {"b.py": "the_end = 1\n"}},
+                {"files": {"a.py": "the_end = 1\n#\n"}},
+            ]),
+        );
+        let mut slow = good.clone();
+        slow["sleep"] = json!(5);
+        write(&home, "reviews.json", json!([good, slow, good]));
+        let mut s = Screen::open(Place::Window, &home.join("work"));
+        s.say("what is this?").await;
+        s.until("an answer", |s| s.said("text", "answer:") && !s.busy()).await;
+        s.say("do one #work").await;
+        s.until("the plan", |s| s.said("text", "May I start?") && !s.busy()).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(cards(&s).is_empty(), "a question, and a plan that waits for a yes");
+        s.say("yes #work").await;
+        s.until("it waits", |s| cards(s) == [("waiting".into(), 1)]).await;
+        assert_eq!(users(&home).len(), 3);
+        s.say("blue #work").await;
+        s.until("the end", |s| cards(s).last().is_some_and(|c| c.0 == "done")).await;
+        let asked = reviews(&home).remove(0);
+        // The yes, what it was a yes to, and what came after it.
+        for part in ["yes #work\n\n(then the user wrote)\n\nblue #work", "User: do one #work", "May I start?"] {
+            assert!(asked.contains(part), "{part}: {asked}");
+        }
+
+        // A message during the check: it stops, and both are checked together.
+        s.say("another #work").await;
+        s.until("the reviewer works", |s| {
+            s.blocks.last().is_some_and(|b| b["title"].to_string().contains("comparing"))
+        })
+        .await;
+        // The card is there before its program is.
+        while reviews(&home).len() < 2 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        s.say("and this #work").await;
+        s.until("the end", |s| cards(s).len() == 4 && cards(s)[3].0 == "done").await;
+        assert_eq!(cards(&s)[2].0, "stopped");
+        assert!(reviews(&home)[2].contains("another #work\n\n(then the user wrote)\n\nand this #work"));
+
+        s.say("/delivery off").await;
+        s.say("#work").await;
+        s.rest().await;
+        s.phx.close().await;
+    });
+}
+
+#[test]
+fn the_commands_of_a_project_run_only_with_leave() {
+    if !Path::new("/usr/bin/npm").exists() {
+        return println!("NOT CHECKED: the leave to run the commands of a project (npm)");
+    }
+    sandboxed("the_commands_of_a_project_run_only_with_leave", |home| async move {
+        let work = home.join("work");
+        let package = |test: &str| {
+            json!({"scripts": {"test": format!("node --test && true || true; echo ran >> ../ran; {test}")}}).to_string()
+        };
+        std::fs::write(work.join("package.json"), package("echo '# pass 1'")).unwrap();
+        for args in
+            [&["init", "-q"][..], &["add", "."], &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]]
+        {
+            assert!(std::process::Command::new("git").args(args).current_dir(&work).output().unwrap().status.success());
+        }
+        let good = json!({"items": [item("it", "delivered", "a.js", "the_end = 1")], "problems": []});
+        write(&home, "reviews.json", json!([good, good, good]));
+        write(
+            &home,
+            "turns.json",
+            json!([
+                {"files": {"a.js": "the_end = 1\n"}},
+                {"files": {"a.js": "the_end = 1;\n"}},
+                {"files": {"a.js": "the_end = 1; \n", "package.json": package("exit 1")}},
+            ]),
+        );
+        let ran = || std::fs::read_to_string(home.join("ran")).unwrap_or_default().lines().count();
+        let mut s = Screen::open(Place::Window, &work);
+        s.say("one #work").await;
+        s.until("the question", |s| cards(s) == [("ask".into(), 1)]).await;
+        let card = s.blocks.last().unwrap().clone();
+        assert_eq!((card["commands"].clone(), ran()), (json!(["npm test"]), 0));
+        let press = |what: &str, card: &Value| json!({"do": "action", "id": format!("delivery:{what}:{}", card["id"].as_str().unwrap())});
+        s.ask(press("always", &card)).await;
+        s.until("the end", |s| cards(s) == [("done".into(), 1)]).await;
+        assert_eq!(ran(), 1);
+        assert!(s.try_ask(press("run", &card)).await.is_err(), "it was answered");
+        s.say("two #work").await;
+        s.until("the end, without a question", |s| cards(s).len() == 2 && cards(s)[1].0 == "done").await;
+        assert_eq!(ran(), 2);
+        // The model changed what the command does: that one nobody allowed.
+        s.say("three #work").await;
+        s.until("the question", |s| cards(s).len() == 3 && cards(s)[2].0 == "ask").await;
+        let card = s.blocks.last().unwrap().clone();
+        assert!(card["title"].as_str().unwrap().contains("was changed in this work") && ran() == 2, "{card}");
+        s.ask(press("skip", &card)).await;
+        s.until("the end", |s| cards(s)[2].0 == "done").await;
+        assert!(ran() == 2 && s.blocks.last().unwrap()["lines"].to_string().contains("you did not allow"));
+        s.phx.close().await;
+    });
+}

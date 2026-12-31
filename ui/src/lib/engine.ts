@@ -29,7 +29,24 @@ export type Block =
   | { kind: "shell"; id: string; command: string; output: string; exitCode: number }
   | { kind: "notice"; id: string; text: string; tone: "info" | "error" }
   | { kind: "flow"; id: string; name: string; reason: string; state: "ask" | "running" | "done" | "failed" | "skipped"; steps: FlowStep[] }
-  | TeamBlock;
+  | TeamBlock
+  | DeliveryBlock;
+/** The check of a piece of work the model says it finished. */
+export interface DeliveryBlock {
+  kind: "delivery";
+  id: string;
+  /** From 1. */
+  round: number;
+  state: "checking" | "ask" | "back" | "done" | "failed" | "waiting" | "stopped";
+  title: string;
+  /** It ended, and not everything could be verified. */
+  unsure: boolean;
+  /** The commands it asks leave for. */
+  commands: string[];
+  lines: { mark: "ok" | "warn" | "fail" | "unknown" | "note"; text: string; detail?: string }[];
+  /** Its id in CodeTrust. */
+  check?: string;
+}
 /** An agent that Claude started. Times in epoch milliseconds. */
 export interface AgentRun {
   id: string;

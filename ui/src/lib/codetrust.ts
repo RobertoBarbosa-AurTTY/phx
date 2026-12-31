@@ -1,8 +1,9 @@
 /** The checks of what changed (`crates/trust`), and what the page derives from them. The verdict is never made here. */
 import type { Block } from "./engine";
 
+/** Those of a check asked for by hand; the end of a work has two more. */
 export const STAGES = ["changes", "types", "tests"] as const;
-export type StageId = (typeof STAGES)[number];
+export type StageId = (typeof STAGES)[number] | "plan" | "review";
 export type StageState = "not_applicable" | "verified" | "warnings" | "not_verified" | "failed";
 export type Verdict = "approved" | "approved_with_warnings" | "incomplete" | "rejected";
 
@@ -22,6 +23,23 @@ export interface Finding {
   line: number | null;
   evidence: string;
 }
+/** Something that was asked for, and what became of it. */
+export interface Item {
+  text: string;
+  state: "delivered" | "partial" | "missing" | "not_verified";
+  proof: string;
+}
+/** What the check of a finished work tells besides. */
+export interface Delivery {
+  /** The same in every round of one work. */
+  id: string;
+  /** From 1. */
+  round: number;
+  /** Who did the work, and who reviewed it. */
+  model: string;
+  reviewer: string | null;
+  items: Item[];
+}
 export interface Change {
   path: string;
   what: "new" | "changed" | "renamed" | "deleted";
@@ -35,7 +53,8 @@ export interface Check {
   at: number;
   ms: number;
   cwd: string;
-  by: "you" | "agent";
+  by: "you" | "agent" | "phx";
+  delivery?: Delivery;
   request: string;
   said: string;
   files: Change[];
@@ -83,6 +102,21 @@ export function totals(checks: Check[]) {
   const of = (v: Verdict) => checks.filter((c) => c.verdict === v).length;
   const stages = checks.flatMap((c) => c.stages).filter((s) => s.state !== "not_applicable");
   return { approved: of("approved"), warnings: of("approved_with_warnings"), incomplete: of("incomplete"), rejected: of("rejected"), ran: stages.filter((s) => s.state !== "not_verified").length, stages: stages.length };
+}
+
+/** How each model delivers: its works, those that were whole at the first time, and the rounds they took. */
+export function deliveries(checks: Check[]) {
+  const works = new Map<string, Check>();
+  // The newest first: the first one of each work is how it ended.
+  for (const c of checks) if (c.delivery && !works.has(c.delivery.id)) works.set(c.delivery.id, c);
+  const models = new Map<string, Check[]>();
+  for (const c of works.values()) models.set(c.delivery!.model, [...(models.get(c.delivery!.model) ?? []), c]);
+  return [...models]
+    .map(([model, ended]) => {
+      const passed = ended.filter((c) => c.verdict !== "rejected");
+      return { model, works: ended.length, first: passed.filter((c) => c.delivery!.round === 1).length, unfinished: ended.length - passed.length, rounds: ended.reduce((sum, c) => sum + c.delivery!.round, 0) / ended.length };
+    })
+    .sort((a, b) => b.works - a.works);
 }
 
 /** The last thing asked for in the conversation, and the last thing it answered. */

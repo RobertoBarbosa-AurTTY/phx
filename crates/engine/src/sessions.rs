@@ -13,7 +13,7 @@ use phx_domain::history::{self, Rewind};
 use phx_domain::memory::{Memory, Turn as Remembered};
 use phx_domain::reply::with_reply;
 use phx_domain::session::*;
-use phx_domain::state::{Agent, Block, Mode, Queued, Snapshot, Tab, Tone};
+use phx_domain::state::{Agent, Block, Mode, Queued, SENT_BACK, Snapshot, Tab, Tone};
 use phx_domain::tab::{Gathered, Sent};
 use phx_domain::{conversations, edits, model, redact, roll, team, work};
 use phx_models::choices::{self, claude_name};
@@ -318,6 +318,7 @@ impl Engine {
     }
 
     fn deliver(&mut self, i: usize, message: Queued, replaces: Option<String>) {
+        let edited = replaces.is_some();
         if let Some(block) = replaces
             && let Err(why) = self.rewind(i, &block)
         {
@@ -341,6 +342,9 @@ impl Engine {
         }
         let Queued { text, images, reply, aside, display, .. } = message;
         let asked = with_reply(&text, reply.as_ref());
+        if !aside {
+            self.delivery_asked(i, &asked, edited);
+        }
         let body = if aside { with_aside(&asked) } else { asked };
         // The notes belong to the next message of the work: a side question leaves them.
         let mut notes = if aside { vec![] } else { self.tabs[i].pending_context.clone() };
@@ -421,6 +425,7 @@ impl Engine {
 
     /// Stops the turn. The queue waits, and what Claude had not taken in is taken back.
     pub(crate) fn interrupt(&mut self, i: usize) {
+        self.delivery_interrupted(i);
         self.answer_ended(i, AgentEnd::Stopped, None);
         self.tabs[i].hold(true);
         if self.tabs[i].running_agents().next().is_some() {
@@ -553,10 +558,17 @@ impl Engine {
             SessionEvent::Init { commands, .. } if !commands.is_empty() => self.commands = commands.clone(),
             _ => {}
         }
+        if let SessionEvent::Delivered { id } = &event
+            && let Some(q) = self.tabs[i].queue.iter().find(|q| q.sent.as_ref() == Some(id))
+        {
+            let text = with_reply(&q.text, q.reply.as_ref());
+            self.delivery_joined(i, text);
+        }
         self.attention(i, &event);
         self.watch_agents(i, &event);
         self.tabs[i].apply(event.clone(), gathered);
         self.watch_tasks(i);
+        self.watch_plan(i);
         match event {
             SessionEvent::ToolResult { id, text, is_error: false } => {
                 if self.tabs[i].tool(&id).is_some_and(|t| t.name.starts_with("mcp__tickets__")) {
@@ -625,6 +637,8 @@ impl Engine {
         for block in blocks() {
             match block {
                 Block::User(u) if u.aside => return,
+                // What phx itself sent is not a request of the user.
+                Block::User(u) if u.text.starts_with(SENT_BACK) => {}
                 Block::User(u) => requests.push(u.text.clone()),
                 Block::Tool(t) => {
                     let done = t.snapshot.as_ref().filter(|s| s.after.is_some()).map(|s| s.path.display().to_string());
@@ -633,7 +647,7 @@ impl Engine {
                 _ => {}
             }
         }
-        if requests.is_empty() {
+        if requests.is_empty() && !turn.prompt.starts_with(SENT_BACK) {
             requests.push(turn.prompt.clone());
         }
         let saved = Memory::of(&tab.cwd).record(&Remembered {
@@ -766,6 +780,7 @@ impl Engine {
     }
 
     pub(crate) fn forget_tab(&mut self, tab: &Tab) {
+        self.forget_delivery(&tab.id);
         self.sessions.turns.remove(&tab.id);
         self.sessions.saved.remove(&tab.id);
         self.sessions.preparing.remove(&tab.id);
@@ -773,6 +788,8 @@ impl Engine {
 
     /// The conversation of a tab was changed for another: the next copy does not replace this one.
     pub(crate) fn forget_copy(&mut self, i: usize) {
+        let id = self.tabs[i].id.clone();
+        self.forget_delivery(&id);
         self.sessions.saved.remove(&self.tabs[i].id);
         self.sessions.turns.remove(&self.tabs[i].id);
     }

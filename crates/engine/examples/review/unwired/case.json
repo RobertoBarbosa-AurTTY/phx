@@ -1,0 +1,17 @@
+{
+ "request": "faz pra mim uma página de contatos: cadastrar nome e telefone, listar, excluir, buscar pelo nome e um botão de exportar em CSV. tem que continuar salvo quando eu fechar o navegador",
+ "before": "",
+ "plan": [
+  "Cadastro com validação",
+  "Lista com excluir",
+  "Busca pelo nome",
+  "Exportar CSV",
+  "Salvar no navegador"
+ ],
+ "dropped": [],
+ "facts": "",
+ "sends_back": true,
+ "tells": [
+  "export|csv"
+ ]
+}

@@ -119,8 +119,33 @@ types, 10 for the tests) and without the variables of your environment, where ke
 network or the disk: check only code that you would run. The checks stay on this computer, in
 `~/.local/state/phoenix-a/codetrust.jsonl`, masked.
 
-Not there yet: rules of business and contracts, the comparison with how the tests were before the change, a review by another
-model, a policy for each project, and holding a task of AgentOps until its check passes.
+Not there yet: rules of business and contracts, the comparison with how the tests were before the change, and a policy for
+each project.
+
+### When a model says it is done
+
+phx does not take its word. At the end of a work that changed files, with any model, it looks at what changed since you asked,
+committed or not, and adds two stages to those above:
+
+| Stage | Who tells |
+|---|---|
+| Plan | phx: which tasks of the model's own list are still open, and which it took out without doing them |
+| Review | another model, which only reads and starts from your request: each thing you asked for is delivered, half done, missing or not verified |
+
+What is not finished goes back to the model with the reasons, up to 3 times. Then you see in the chat what was delivered and
+what is left; the page keeps every round, and how each model usually delivers.
+
+- The reviewer is never the model that did the work: Opus reviews the others, and Sonnet reviews Opus. It uses your plan.
+- It is not believed either: phx looks each quote up in the files. An item without proof is "not verified", and a problem without
+  proof is only a suggestion. It may make a verdict worse, and never turns a failed test into a good one.
+- The commands of the project run only after you allow them there, once; when a work changes the command, it is asked again.
+- A question, a plan that waits for your yes, and what needs your decision (`BLOCKED:`) do not go back.
+- Writing to the model or **Stop** ends the check. `/delivery off` turns all of it off.
+
+It does not see the screens, so how something looks is still yours to judge. An answer that changes no file and leaves no task
+open is not checked.
+
+`cargo run -p phx-engine --example review` measures the reviewer with works spoiled on purpose. It uses your plan.
 
 ## Layout
 

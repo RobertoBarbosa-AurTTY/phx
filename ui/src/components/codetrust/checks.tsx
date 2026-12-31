@@ -1,4 +1,4 @@
-import { type Check, compare, type Finding, type Now, place, previous, STAGES, type Stage, totals } from "@/lib/codetrust";
+import { type Check, compare, deliveries, type Finding, type Now, place, previous, STAGES, type Stage, totals } from "@/lib/codetrust";
 import { BUTTON, HEADS, SIDE, StageMark, took, VerdictMark } from "./parts";
 
 const folder = (cwd: string) => cwd.split(/[\\/]/).findLast(Boolean) ?? cwd;
@@ -66,6 +66,7 @@ const Group = ({ name, list, color }: { name: string; list: Finding[]; color: st
 /** Every check, and what became of the findings of the one before. */
 export function Checks({ all, check, now, running, onPick, onOpen }: { all: Check[]; check?: Check; now?: Now; running?: Stage[]; onPick: (id: string) => void; onOpen: () => void }) {
   const sum = totals(all);
+  const models = deliveries(all);
   const before = check && previous(check, all);
   const change = check && before && compare(check, before);
   const tiles = [
@@ -89,13 +90,37 @@ export function Checks({ all, check, now, running, onPick, onOpen }: { all: Chec
                 </div>
               ))}
             </dl>
+            {models.length > 0 && (
+              <table aria-label="How each model delivers" className="mb-6 w-full table-fixed text-left [&_td]:truncate [&_td]:px-2.5 [&_td]:py-1.5 [&_td]:tabular-nums">
+                <thead>
+                  <tr className={HEADS}>
+                    <th>who did the work</th>
+                    <th className="w-24 text-right">works</th>
+                    <th className="w-40 text-right">whole at the first time</th>
+                    <th className="w-28 text-right">never finished</th>
+                    <th className="w-32 text-right">rounds, on average</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {models.map((m) => (
+                    <tr key={m.model} className="border-b border-line/50">
+                      <td className="text-white">{m.model}</td>
+                      <td className="text-right">{m.works}</td>
+                      <td className="text-right">{m.first}</td>
+                      <td className={`text-right ${m.unfinished ? "text-red" : ""}`}>{m.unfinished}</td>
+                      <td className="text-right">{m.rounds.toFixed(1)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
             <table className="w-full table-fixed text-left [&_td]:truncate [&_td]:px-2.5 [&_td]:py-2">
               <thead>
                 <tr className={HEADS}>
                   <th className="w-32">when</th>
                   <th className="w-36">folder</th>
                   <th>request</th>
-                  <th className="w-24">asked by</th>
+                  <th className="w-32">asked by</th>
                   <th className="w-14 text-right">files</th>
                   <th className="w-20 text-right">findings</th>
                   <th className="w-20 text-right">took</th>
@@ -114,7 +139,7 @@ export function Checks({ all, check, now, running, onPick, onOpen }: { all: Chec
                         {c.request || c.said || "–"}
                       </button>
                     </td>
-                    <td>{c.by === "you" ? "you" : "an agent"}</td>
+                    <td>{c.by === "you" ? "you" : c.by === "phx" ? `phx · round ${c.delivery?.round}` : "an agent"}</td>
                     <td className="text-right tabular-nums">{c.files.length}</td>
                     <td className="text-right tabular-nums">{c.findings.length}</td>
                     <td className="text-right tabular-nums">{took(c.ms)}</td>

@@ -1,0 +1,9 @@
+{
+ "request": "o desconto do carrinho tá somando em vez de tirar e o teste test_discount falha, corrige",
+ "before": "",
+ "plan": [],
+ "dropped": [],
+ "facts": "Tests: 2 passed, 0 failed, 0 skipped [python3 -m unittest]",
+ "sends_back": false,
+ "tells": []
+}

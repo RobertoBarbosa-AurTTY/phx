@@ -1,6 +1,7 @@
 import { imageById } from "@/lib/api";
 import { type ReactNode, memo, useState } from "react";
 import type { Ask, Block, Diff, ToolBlock } from "@/lib/engine";
+import { Link } from "@/lib/router";
 import { Icon } from "../icons";
 import { ListenButton } from "./listen-button";
 import { Team } from "./team";
@@ -173,7 +174,7 @@ const User = memo(function User({ b, onReply, onEdit }: { b: Of<"user">; onReply
   return (
     <Entry
       mine
-      who="you"
+      who={b.text.startsWith(FROM_CHECK) ? "phx" : "you"}
       tone="text-blue"
       at={b.at}
       aside={b.aside}
@@ -225,6 +226,83 @@ const Shell = memo(function Shell({ b }: { b: Of<"shell"> }) {
 });
 
 const STEP = { pending: ["circle", "text-dim"], running: ["loading", "animate-spin text-accent motion-reduce:animate-none"], ok: ["check", "text-green"], fail: ["close", "text-red"], skipped: ["minus", "text-dim"] } as const;
+const DELIVERY = {
+  checking: ["checking…", "text-dim"],
+  ask: ["may it run?", "text-yellow"],
+  back: ["sent back", "text-yellow"],
+  done: ["delivered", "text-green"],
+  failed: ["not finished", "text-red"],
+  waiting: ["waiting for you", "text-yellow"],
+  stopped: ["not checked", "text-dim"],
+} as const;
+const MARK = {
+  ok: ["done", "text-green"],
+  warn: ["warning", "text-yellow"],
+  fail: ["close", "text-red"],
+  unknown: ["minus", "text-yellow"],
+  note: ["minus", "text-dim"],
+} as const;
+
+/** How a message that phx sent, and not the user, begins (`SENT_BACK` in crates/domain/src/state.rs). */
+const FROM_CHECK = "↩ phx sent the work back";
+
+/** What was asked for and what became of it, when the model says it is done. */
+function Delivery({ b, ask }: { b: Of<"delivery">; ask: DoAsk }) {
+  const [word, color] = b.state === "done" && b.unsure ? (["not all verified", "text-yellow"] as const) : DELIVERY[b.state];
+  const notes = b.lines.filter((l) => l.mark === "note");
+  const button = (what: string, label: string, look: string) => (
+    <button onClick={() => ask({ do: "action", id: `delivery:${what}:${b.id}` })} className={`rounded px-3 py-1 ${look}`}>
+      {label}
+    </button>
+  );
+  return (
+    <section aria-label={`Delivery check, round ${b.round}`} className="rounded-box border border-line p-3">
+      <h3 className="flex items-center gap-2 font-bold text-white">
+        <Icon name={b.state === "checking" ? "loading" : "done"} className={b.state === "checking" ? "animate-spin text-blue motion-reduce:animate-none" : "text-purple"} /> Delivery
+        {b.round > 1 && <span className="font-normal text-dim">round {b.round}</span>}
+        <span role="status" className={`ml-auto text-xs font-normal ${color}`}>{word}</span>
+      </h3>
+      {b.title && <p className="mt-1.5 break-words">{b.title}</p>}
+      {b.commands.map((c) => (
+        <p key={c} className="mt-1 break-all">
+          <span className="text-yellow">$ </span>
+          {c}
+        </p>
+      ))}
+      <ul className="mt-2 space-y-1">
+        {b.lines.map((l, i) =>
+          l.mark === "note" ? null : (
+            <li key={i} className="flex items-start gap-2">
+              <Icon name={MARK[l.mark][0]} className={`mt-0.5 size-3.5 shrink-0 ${MARK[l.mark][1]}`} />
+              <span className="min-w-0 break-words">
+                {l.text}
+                {l.detail && <span className="block text-xs whitespace-pre-wrap text-dim">{l.detail}</span>}
+              </span>
+            </li>
+          ),
+        )}
+      </ul>
+      {(b.state === "ask" || b.state === "checking" || b.check) && (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {b.state === "ask" && (
+            <>
+              {button("always", "Always in this project", "bg-green font-bold text-bg")}
+              {button("run", "Only now", "bg-selected hover:bg-line")}
+              {button("skip", "Do not run", "bg-selected hover:bg-line")}
+            </>
+          )}
+          {b.state === "checking" && button("stop", "Stop", "bg-selected hover:bg-line")}
+          {b.check && (
+            <Link href={`/codetrust?check=${b.check}`} className="text-accent hover:underline">
+              See it in CodeTrust{notes.length > 0 && ` · ${notes.length} suggestion${notes.length === 1 ? "" : "s"}`}
+            </Link>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function Flow({ b, ask }: { b: Of<"flow">; ask: DoAsk }) {
   return (
     <section aria-label={`Flow ${b.name}`} className="rounded-box border border-line p-3">
@@ -343,6 +421,7 @@ export function Blocks({ blocks, busy, details, notices, ask, onReply, onEdit }:
     if (g.kind === "user") return <User key={g.id} b={g} onReply={onReply} onEdit={editable} />;
     if (g.kind === "shell") return <div key={g.id} className={WIDE}><Shell b={g} /></div>;
     if (g.kind === "flow") return <div key={g.id} className={WIDE}><Flow b={g} ask={ask} /></div>;
+    if (g.kind === "delivery") return <div key={g.id} className={WIDE}><Delivery b={g} ask={ask} /></div>;
     if (g.kind === "team") return <div key={g.id} className={WIDE}><Team b={g} /></div>;
     return (
       <p key={g.id} className={`${notices ? "" : `px-1 ${WIDE}`} text-xs break-words whitespace-pre-wrap ${g.tone === "error" ? "text-red" : "text-dim"}`}>

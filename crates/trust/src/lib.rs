@@ -1,12 +1,15 @@
 //! CodeTrust: whether what changed since the last commit was verified, by what was seen when the project's own tools ran, and
 //! never by what the agent that wrote it says. What did not run is "not verified", and never counts as passed.
+//!
+//! When an agent ends a piece of work, two stages join the others: its own plan, which phx reads, and a review by another
+//! model. A model may only make the verdict worse, never better.
 mod changes;
 mod commands;
+pub mod consent;
 
-pub use changes::{Change, What};
+pub use changes::{Change, Changes, Start, What, content, shown, start};
 pub use commands::{Plan, Planned};
 
-use changes::Changes;
 use phx_base::{format, jsonl, paths, text};
 use phx_domain::{redact::redact, test_runner};
 use regex::Regex;
@@ -22,6 +25,7 @@ const TYPES_LIMIT: Duration = Duration::from_secs(5 * 60);
 const TESTS_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// The most errors of types that are told one by one.
 const TOLD: usize = 20;
+const COMMAND_CHANGED: &str = "The command that checks the project changed";
 /// The most past checks that are shown.
 const SHOWN: usize = 200;
 
@@ -31,6 +35,10 @@ pub enum StageId {
     Changes,
     Types,
     Tests,
+    /// The tasks the agent split the work into.
+    Plan,
+    /// Of another model, which did not do the work.
+    Review,
 }
 
 /// From the best to the worst.
@@ -56,7 +64,7 @@ pub struct Stage {
 }
 
 impl Stage {
-    fn new(id: StageId) -> Self {
+    pub fn new(id: StageId) -> Self {
         Self { id, state: State::NotVerified, seen: String::new(), how: String::new(), ms: 0 }
     }
 }
@@ -94,6 +102,40 @@ pub enum Verdict {
 pub enum By {
     You,
     Agent,
+    /// At the end of a piece of work, by itself.
+    Phx,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemState {
+    Delivered,
+    Partial,
+    Missing,
+    NotVerified,
+}
+
+/// Something that was asked for, and what became of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Item {
+    pub text: String,
+    pub state: ItemState,
+    /// Where it was seen, or what is missing.
+    pub proof: String,
+}
+
+/// What a check of a finished piece of work tells besides.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Delivery {
+    /// The same in every round of one piece of work.
+    pub id: String,
+    /// From 1.
+    pub round: u32,
+    /// Who did the work, and who reviewed it.
+    pub model: String,
+    pub reviewer: Option<String>,
+    pub items: Vec<Item>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -113,6 +155,8 @@ pub struct Check {
     pub reasons: Vec<String>,
     /// Of the files as they were checked.
     pub mark: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<Delivery>,
 }
 
 pub struct Asked {
@@ -132,6 +176,11 @@ pub struct Now {
 /// Whether there is a repository to compare with.
 pub fn applies(cwd: &Path) -> bool {
     cwd != paths::home() && cwd.ancestors().any(|d| d.join(".git").exists())
+}
+
+/// Whether `cwd` is a folder whose files phx may look at as one project.
+pub fn checks(cwd: &Path) -> bool {
+    confine(cwd).is_ok()
 }
 
 /// The home folder may be a repository of settings, and what runs there is not of a project.
@@ -172,7 +221,7 @@ pub async fn check(
     tell: impl FnMut(&Stage),
 ) -> Result<Check, String> {
     let check = check_only(cwd, asked, stop, tell).await?;
-    jsonl::append(&file(), &check).map_err(|e| format!("Could not keep the check: {e}"))?;
+    keep(&check)?;
     Ok(check)
 }
 
@@ -189,6 +238,35 @@ async fn check_only(
         return Err("Nothing changed since the last commit: there is nothing to check.".into());
     }
     let plan = planned(cwd, &changes).await?;
+    let ran = verify(cwd, &changes, &plan, true, &stop, &mut tell).await;
+    if *stop.borrow() {
+        return Err("Stopped. Nothing was kept.".into());
+    }
+    let moved = changes::read(cwd).await.is_ok_and(|c| c.mark != changes.mark);
+    Ok(conclude(cwd, asked, changes, ran, moved, (at, started), None))
+}
+
+/// What changed since `start`, in the folder of a project.
+pub async fn delivered(cwd: &Path, start: &Start) -> Result<Changes, String> {
+    confine(cwd)?;
+    changes::since(cwd, start).await
+}
+
+/// The commands that would verify these changes.
+pub async fn commands(cwd: &Path, changes: &Changes) -> Result<Plan, String> {
+    confine(cwd)?;
+    planned(cwd, changes).await
+}
+
+/// What the tools of the project tell. They run its code: only with `may`, which is the user's to give.
+pub async fn verify(
+    cwd: &Path,
+    changes: &Changes,
+    plan: &Plan,
+    may: bool,
+    stop: &watch::Receiver<bool>,
+    tell: &mut impl FnMut(&Stage),
+) -> (Vec<Stage>, Vec<Finding>) {
     let mut stages = vec![];
     let mut findings = vec![];
     let mut keep = |(stage, found): (Stage, Vec<Finding>)| {
@@ -196,15 +274,36 @@ async fn check_only(
         stages.push(stage);
         findings.extend(found);
     };
-    keep(look(cwd, &changes, started).await);
-    keep(run(cwd, &plan, StageId::Types, &stop).await);
-    keep(run(cwd, &plan, StageId::Tests, &stop).await);
-    if *stop.borrow() {
-        return Err("Stopped. Nothing was kept.".into());
+    keep(look(cwd, changes, Instant::now()).await);
+    for id in [StageId::Types, StageId::Tests] {
+        if may || !plan.commands.iter().any(|c| c.stage == id) {
+            keep(run(cwd, plan, id, stop).await);
+        } else {
+            keep((Stage { seen: "you did not allow the commands of this project".into(), ..Stage::new(id) }, vec![]));
+        }
     }
+    (stages, findings)
+}
+
+/// Whether the command that would check the project is not the one it had: nobody allowed that one.
+pub async fn command_changed(cwd: &Path, changes: &Changes) -> bool {
+    look(cwd, changes, Instant::now()).await.1.iter().any(|f| f.title == COMMAND_CHANGED)
+}
+
+/// The verdict on what was seen. `moved`: the files are not the ones that were looked at.
+pub fn conclude(
+    cwd: &Path,
+    asked: Asked,
+    changes: Changes,
+    (mut stages, mut findings): (Vec<Stage>, Vec<Finding>),
+    moved: bool,
+    (at, started): (i64, Instant),
+    delivery: Option<Delivery>,
+) -> Check {
     let (mut verdict, mut reasons) = judge(&stages);
-    if changes::read(cwd).await.is_ok_and(|c| c.mark != changes.mark) {
-        verdict = Verdict::Incomplete;
+    if moved {
+        // A failure stays one: only what passed is unsure now.
+        verdict = if verdict == Verdict::Rejected { verdict } else { Verdict::Incomplete };
         reasons.insert(0, "The files changed while they were checked: check again when nobody is editing them.".into());
     }
     let clean = |text: &str, most: usize| redact(text::head(&text::sanitize(text), most), cwd, true).text;
@@ -213,8 +312,17 @@ async fn check_only(
     }
     for s in &mut stages {
         s.seen = clean(&s.seen, 2000);
+        if delivery.is_some() && s.id == StageId::Changes {
+            s.how = "compared with the folder as it was when the work began".into();
+        }
     }
-    Ok(Check {
+    let delivery = delivery.map(|mut d| {
+        for item in &mut d.items {
+            (item.text, item.proof) = (clean(&item.text, 400), clean(&item.proof, 600));
+        }
+        d
+    });
+    Check {
         id: uuid::Uuid::new_v4().to_string(),
         at,
         ms: started.elapsed().as_millis() as u64,
@@ -228,7 +336,18 @@ async fn check_only(
         verdict,
         reasons: reasons.iter().map(|r| clean(r, 600)).collect(),
         mark: changes.mark,
-    })
+        delivery,
+    }
+}
+
+/// For the page of CodeTrust.
+pub fn keep(check: &Check) -> Result<(), String> {
+    jsonl::append(&file(), check).map_err(|e| format!("Could not keep the check: {e}"))
+}
+
+/// Whether the files are not as they were at `changes`.
+pub async fn moved(cwd: &Path, start: &Start, changes: &Changes) -> bool {
+    changes::since(cwd, start).await.is_ok_and(|now| now.mark != changes.mark)
 }
 
 fn plural(n: usize, one: &str) -> String {
@@ -283,8 +402,11 @@ async fn look(cwd: &Path, changes: &Changes, started: Instant) -> (Stage, Vec<Fi
                 add(Severity::Medium, "The settings that check the types changed", &f.path, None, String::new());
             }
             if matches!(name, "package.json" | "deno.json") {
-                let was: Value =
-                    changes::before(cwd, &f.path).await.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+                let was = match &changes.base {
+                    Some(base) => changes::before(cwd, base, &f.path).await,
+                    None => None,
+                };
+                let was: Value = was.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
                 let is: Value =
                     changes::content(cwd, &f.path).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
                 for (group, script) in
@@ -293,7 +415,7 @@ async fn look(cwd: &Path, changes: &Changes, started: Instant) -> (Stage, Vec<Fi
                     if was[group][script].is_string() && was[group][script] != is[group][script] {
                         add(
                             Severity::Medium,
-                            "The command that checks the project changed",
+                            COMMAND_CHANGED,
                             &f.path,
                             None,
                             format!("{script}: {} → {}", was[group][script], is[group][script]),
@@ -511,6 +633,15 @@ pub fn report(check: &Check) -> String {
         let how = if s.how.is_empty() { String::new() } else { format!(" [{}]", s.how) };
         out.push(format!("- {:?}: {state}. {}{how}", s.id, s.seen));
     }
+    for item in check.delivery.iter().flat_map(|d| &d.items) {
+        let state = match item.state {
+            ItemState::Delivered => "delivered",
+            ItemState::Partial => "PARTIAL",
+            ItemState::Missing => "MISSING",
+            ItemState::NotVerified => "NOT VERIFIED",
+        };
+        out.push(format!("  - {state}: {}. {}", item.text, item.proof));
+    }
     for (i, f) in check.findings.iter().enumerate() {
         let place = f
             .file
@@ -686,6 +817,7 @@ mod tests {
             verdict: Verdict::Incomplete,
             reasons: vec![],
             mark: String::new(),
+            delivery: None,
         };
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("c.jsonl");
@@ -698,5 +830,39 @@ mod tests {
             [("/a", 2), ("/b", 1), ("/a", 1)]
         );
         assert_eq!(all[2].check, one);
+    }
+
+    #[test]
+    fn a_review_only_makes_the_verdict_worse() {
+        let end = |tests: State, review: State, moved: bool| {
+            let stage = |id, state| Stage { state, ..Stage::new(id) };
+            let stages = vec![stage(StageId::Tests, tests), stage(StageId::Review, review)];
+            let items = vec![Item { text: "it".into(), state: ItemState::Missing, proof: "p".into() }];
+            let delivery = Delivery { round: 1, items, ..Default::default() };
+            let when = (0, Instant::now());
+            conclude(Path::new("/w"), asked(), Changes::default(), (stages, vec![]), moved, when, Some(delivery))
+        };
+        assert_eq!(end(State::Failed, State::Verified, false).verdict, Verdict::Rejected);
+        assert_eq!(end(State::NotVerified, State::Verified, false).verdict, Verdict::Incomplete);
+        assert_eq!(end(State::Verified, State::Failed, false).verdict, Verdict::Rejected);
+        assert_eq!(end(State::Verified, State::Verified, true).verdict, Verdict::Incomplete);
+        let failed = end(State::Failed, State::Verified, true);
+        assert_eq!(failed.verdict, Verdict::Rejected, "editing it meanwhile does not make a failure less of one");
+        assert!(report(&failed).contains("MISSING: it. p"));
+    }
+
+    #[tokio::test]
+    async fn without_leave_nothing_of_the_project_runs() {
+        let dir = project("touch ran; echo '# pass 1'");
+        let d = dir.path();
+        let changes = changes::read(d).await.unwrap();
+        let plan = commands(d, &changes).await.unwrap();
+        let (_tx, stop) = watch::channel(false);
+        let (stages, _) = verify(d, &changes, &plan, false, &stop, &mut |_| {}).await;
+        assert!(!d.join("ran").exists());
+        assert_eq!(stages.iter().find(|s| s.id == StageId::Tests).unwrap().state, State::NotVerified);
+        assert!(!command_changed(d, &changes).await);
+        write(d, "package.json", r#"{"scripts":{"test":"node --test && other"}}"#);
+        assert!(command_changed(d, &changes::read(d).await.unwrap()).await);
     }
 }
