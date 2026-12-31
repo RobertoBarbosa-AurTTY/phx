@@ -3,6 +3,11 @@
 A powerful platform for vibe coding: from the idea to code that is built, tested and verified, with you deciding and the
 AI building. In a window (`phx-desktop`, Tauri) and in the terminal (`phx`), over one engine in Rust.
 
+[![phx at work: a request, its permissions, the check of the work and the agents](docs/media/demo.webp)](docs/media/demo.mp4)
+
+<sub>[Watch the video](docs/media/demo.mp4) (1 min). The window, the edits, the tests and the checks are real; the project is
+made up, and what the models say follows a script.</sub>
+
 - **Architecture.** Draw the parts of the project and how they connect, choose the technologies, and write the PRD, the
   SPEC and the rules (`CLAUDE.md`) of the whole and of each part. The agents read it all before they write code.
 - **Studio.** Design the screens; the agent builds them as they were drawn.
@@ -15,6 +20,14 @@ AI building. In a window (`phx-desktop`, Tauri) and in the terminal (`phx`), ove
 - **CodeTrust.** Whether what an agent changed is verified, by what ran and not by what it says. See [CodeTrust](#codetrust).
 - **Local and private.** The window opens no TCP port but the model proxy on `127.0.0.1`; what the user sends
   is masked first; what spends money, sends code out or changes files asks first.
+
+## Screens
+
+| | |
+|---|---|
+| ![A change that waits for permission, with its diff](docs/media/chat.webp) **Chat**: nothing changes before you allow it | ![The check of a finished work: types, tests, plan and review](docs/media/delivery.webp) **Delivery**: what was asked, checked at the end |
+| ![Three agents, the last one waiting for the other two](docs/media/agentops.webp) **AgentOps**: who works on what | ![The verdict: approved, with what each stage saw](docs/media/codetrust.webp) **CodeTrust**: the verdict, by what ran |
+| ![The files of a project and which imports which](docs/media/codegraph.webp) **CodeGraph**: what a change reaches | ![The parts of a system and how they connect](docs/media/architecture.webp) **Architecture**: the parts and what is left to decide |
 
 ## Build
 
