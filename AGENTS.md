@@ -33,11 +33,13 @@ engine in Rust. It is the Rust version of `phoenix-a` (TypeScript) and reads and
   by itself is a newer release.
 - **Masking**: what goes out passes through `phx_domain::redact` first.
 - **Permission**: what spends money, sends code out or changes the user's files asks first (`phx_domain::always_ask`).
+  With `/autoapprove on` a reviewer answers for the user (`crates/engine/src/judge.rs`): what has a danger is never judged by
+  DeepSeek, an answer that is not a clear yes is a no, and when nobody can judge, the user is asked.
 - **Delivery** (`crates/engine/src/delivery.rs`): what a model says it finished is checked. A model may only make a verdict
   worse, its quotes are looked up in the files, and what did not run is told as not verified.
 - **Work projects**: code of a folder marked with `/work` never goes to DeepSeek.
 - **The open project is not trusted**: nothing of its folder is executed or obeyed by phx itself. The commands
-  that check a finished work run only after the user allowed them in that project, and again when one changes.
+  that check a finished work run only after the user, or the reviewer of `/autoapprove`, allowed them, and again when one changes.
 - **The window has no server**: no TCP port is opened, except the model proxy on 127.0.0.1, which asks for a token.
 - **Saved data** is written whole (`phx_base::files`) or appended (`phx_base::jsonl`), in the formats of the TypeScript version.
 - **Child processes** come from `phx_base::shell` (own group, killed on drop) and always have a limit of time or an owner.

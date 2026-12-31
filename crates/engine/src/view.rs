@@ -102,7 +102,7 @@ impl Engine {
             cwd: paths::tilde(&t.cwd),
             busy: t.busy,
             unread: t.unread,
-            asking: t.permission.is_some(),
+            asking: t.permission.as_ref().is_some_and(|p| !p.judging),
         };
         AppInfo {
             version: VERSION,
@@ -225,6 +225,7 @@ fn tab_info(t: &Tab) -> TabInfo {
             editable: edits::editable_field(&p.input, &p.tool),
             diff: t.tool(&p.tool_id).and_then(|b| b.diff.clone()),
             danger: p.danger.map(|d| d.label()),
+            judging: p.judging,
         }),
         queue: t.queue.iter().filter(|q| !q.dropped).map(waiting).collect(),
         held: t.held,

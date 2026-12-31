@@ -286,7 +286,7 @@ export function Shell() {
     tab: tab?.id,
     busy: !!tab?.busy,
     blocks,
-    asking: !!tab?.permission,
+    asking: !!tab?.permission && !tab.permission.judging,
     tasks: tab?.tasks ?? [],
     send: async (text) => {
       if (!tab) return "O phx ainda não respondeu.";

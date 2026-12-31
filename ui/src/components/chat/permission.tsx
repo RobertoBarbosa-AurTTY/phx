@@ -15,6 +15,19 @@ interface Question {
 /** What the agent is waiting for: leave to do something, or an answer. */
 export function Permission({ p, tab, ask }: { p: Asked; tab: string; ask: DoAsk }) {
   const base = { do: "permit", tab, requestId: p.requestId } as const;
+  const [mine, setMine] = useState(false);
+  if (p.judging && !mine)
+    return (
+      <p role="status" className="mx-auto mb-2 flex w-full items-center gap-2 px-1 text-xs text-dim">
+        <Icon name="reviewer" className="size-3.5 text-accent" />
+        <span className="min-w-0 truncate">
+          the reviewer is judging {p.toolName} {p.description ?? p.editable.split("\n")[0]}
+        </span>
+        <button onClick={() => setMine(true)} className="ml-auto shrink-0 rounded px-2 py-0.5 hover:bg-selected hover:text-text">
+          Answer it myself
+        </button>
+      </p>
+    );
   if (p.toolName === "AskUserQuestion" && Array.isArray(p.input.questions))
     return <Questions list={p.input.questions as Question[]} onAnswer={(answers) => ask({ ...base, choice: "allow", answers })} onSkip={() => ask({ ...base, choice: "deny" })} />;
   return <Leave p={p} onAnswer={(choice, edited) => ask({ ...base, choice, edited })} />;

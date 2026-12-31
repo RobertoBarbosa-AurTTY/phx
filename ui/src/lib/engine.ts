@@ -75,6 +75,8 @@ export interface ToolBlock {
   durationMs?: number;
   diff?: Diff;
   undone?: boolean;
+  /** What the reviewer answered, in your place. */
+  judged?: { by: string; allowed: boolean; why: string };
   /** The file can still be put back as it was before this edit. */
   undoable?: boolean;
 }
@@ -119,7 +121,7 @@ export interface TabInfo {
   mode: "agent" | "chat";
   model: string;
   modelLabel: string;
-  permission?: { requestId: string; toolName: string; input: Record<string, unknown>; description?: string; editable: string; diff?: Diff; /** Why "always allow" does not cover it. */ danger?: string };
+  permission?: { requestId: string; toolName: string; input: Record<string, unknown>; description?: string; editable: string; diff?: Diff; /** Why "always allow" does not cover it. */ danger?: string; /** The reviewer is about to answer it. */ judging: boolean };
   /** `editable`: it can go back to the box without losing a picture or a quote. */
   queue: { text: string; aside: boolean; editable: boolean }[];
   /** You stopped the turn: the queue waits for you. */

@@ -42,11 +42,13 @@ pub struct Settings {
     pub prune: bool,
     /// Check each piece of work when the model says it is done.
     pub delivery: bool,
+    /// The reviewer answers what the agents ask leave for.
+    pub autoapprove: bool,
 }
 
 impl Settings {
     /// Names as in `config.json`.
-    fn values(&self) -> [(&'static str, Value); 9] {
+    fn values(&self) -> [(&'static str, Value); 10] {
         [
             ("theme", json!(self.theme)),
             ("model", json!(self.model)),
@@ -57,6 +59,7 @@ impl Settings {
             ("tickets", json!(self.tickets)),
             ("prune", json!(self.prune)),
             ("delivery", json!(self.delivery)),
+            ("autoapprove", json!(self.autoapprove)),
         ]
     }
 
@@ -77,6 +80,7 @@ impl Settings {
             tickets: get(from, "tickets").unwrap_or(true),
             prune: get(from, "prune").unwrap_or(true),
             delivery: get(from, "delivery").unwrap_or(true),
+            autoapprove: get(from, "autoapprove").unwrap_or(false),
         }
     }
 

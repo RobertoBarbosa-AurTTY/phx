@@ -69,6 +69,21 @@ pub fn edited_path(cwd: &Path, tool: &str, input: &Input) -> Option<PathBuf> {
     Some(paths::resolve(cwd, Path::new(path)))
 }
 
+/// An edit of an ordinary file of the project, which phx can undo: not through a link that leads out, nor in a hidden file or
+/// folder, where what runs by itself is configured (`.git`, `.claude`, `.env`).
+pub fn is_plain_edit(cwd: &Path, tool: &str, input: &Input) -> bool {
+    let (Some(path), Ok(root)) = (edited_path(cwd, tool, input), cwd.canonicalize()) else { return false };
+    if path.is_symlink() {
+        return false;
+    }
+    let Some(there) = path.ancestors().find(|p| p.exists()) else { return false };
+    let Ok(real) = there.canonicalize() else { return false };
+    let rest = path.strip_prefix(there).unwrap_or(Path::new(""));
+    real.join(rest)
+        .strip_prefix(&root)
+        .is_ok_and(|inside| inside.components().all(|c| !c.as_os_str().to_string_lossy().starts_with('.')))
+}
+
 /// `Ok(None)` only when there is no file: one that cannot be read must not look like one to delete on undo.
 pub fn content_of(path: &Path) -> io::Result<FileContent> {
     match fs::read(path) {
@@ -236,6 +251,7 @@ mod tests {
                 duration_ms: None,
                 diff: None,
                 undone: false,
+                judged: None,
                 snapshot: Some(Snapshot {
                     path,
                     before: before.map(|b| b.into()),
@@ -255,6 +271,33 @@ mod tests {
         assert_eq!(fs::read_to_string(dir.path().join("touched")).unwrap(), "mine");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_plain_edit_stays_in_the_project_and_out_of_what_is_hidden() {
+        let (dir, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let cwd = dir.path();
+        std::os::unix::fs::symlink(out.path(), cwd.join("link")).unwrap();
+        fs::write(out.path().join("f"), "").unwrap();
+        std::os::unix::fs::symlink(out.path().join("f"), cwd.join("file")).unwrap();
+        let plain = |path: &str| is_plain_edit(cwd, "Write", &input(json!({ "file_path": path })));
+        for good in ["a.rs", "new/folder/a.rs", "x/../a.rs"] {
+            assert!(plain(good), "{good}");
+        }
+        for bad in [
+            "../a",
+            "/etc/hosts",
+            ".env",
+            ".git/hooks/pre-commit",
+            "web/.claude/settings.json",
+            "link/a",
+            "link/new/a",
+            "file",
+        ] {
+            assert!(!plain(bad), "{bad}");
+        }
+        assert!(!is_plain_edit(cwd, "Bash", &input(json!({ "command": "ls" }))));
+    }
+
     #[test]
     fn an_edit_is_rewritten_only_where_it_still_is() {
         let dir = tempfile::tempdir().unwrap();
@@ -271,6 +314,7 @@ mod tests {
             diff: Some(Diff { file: "a.rs".into(), added: vec!["let x = 2;".into()], ..Diff::default() }),
             snapshot: None,
             undone: false,
+            judged: None,
         };
         rewrite_edit(&mut tool, dir.path(), "42").unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "let x = 42;\nlet y = 3;\n");

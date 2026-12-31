@@ -12,6 +12,7 @@ mod claude;
 mod commands;
 mod delivery;
 mod flows;
+pub mod judge;
 pub mod logs;
 mod overlay;
 mod panel;

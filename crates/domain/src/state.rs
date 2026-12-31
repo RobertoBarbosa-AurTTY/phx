@@ -141,6 +141,17 @@ pub struct ToolBlock {
     #[serde(skip)]
     pub snapshot: Option<Snapshot>,
     pub undone: bool,
+    /// Who let it run, or not, in the place of the user.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub judged: Option<Box<Judged>>,
+}
+
+/// What the reviewer answered to a request of an agent.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Judged {
+    pub by: String,
+    pub allowed: bool,
+    pub why: String,
 }
 
 impl ToolBlock {
@@ -352,6 +363,8 @@ pub struct Permission {
     pub description: Option<String>,
     /// Asked every time, whatever was allowed before.
     pub danger: Option<Danger>,
+    /// The reviewer is about to answer it; the user still may.
+    pub judging: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

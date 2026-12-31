@@ -58,6 +58,18 @@ pub struct Used {
     pub cache_read: u64,
 }
 
+impl Used {
+    /// As the API of Anthropic tells it.
+    pub(crate) fn of(usage: &Value) -> Self {
+        let n = |key: &str| usage[key].as_u64().unwrap_or(0);
+        Self {
+            tokens_in: n("input_tokens") + n("cache_creation_input_tokens"),
+            tokens_out: n("output_tokens"),
+            cache_read: n("cache_read_input_tokens"),
+        }
+    }
+}
+
 impl Reviewed {
     /// Whether the work goes back for what it says.
     pub fn sends_back(&self) -> bool {
@@ -159,20 +171,37 @@ pub fn state(of: ItemState) -> &'static str {
     }
 }
 
-/// Asks for the review. Dropped, its process ends with it.
-pub async fn review(work: &Work) -> anyhow::Result<Reviewed> {
-    let model = reviewer(&work.model);
+/// A question to a Claude of its own, which only reads.
+pub(crate) struct Call<'a> {
+    pub model: &'a str,
+    pub effort: &'a str,
+    pub system: &'a str,
+    pub schema: Value,
+    pub message: String,
+    pub cwd: &'a Path,
+    pub limit: Duration,
+}
+
+/// Its answer, in the form of the schema. Dropped, the process ends with it.
+pub(crate) async fn ask_claude(call: Call<'_>) -> anyhow::Result<(Value, Used)> {
     let mut command = shell::command("claude");
-    command.args(["-p", "--model", model, "--effort", if work.small { "medium" } else { "high" }]);
-    command.args(["--output-format", "json", "--json-schema", &schema().to_string(), "--no-session-persistence"]);
+    command.args(["-p", "--model", call.model, "--effort", call.effort]);
+    command.args(["--output-format", "json", "--json-schema", &call.schema.to_string(), "--no-session-persistence"]);
     // Nothing of the folder is obeyed: no hooks, no servers, no instructions of the project.
-    command.args(["--safe-mode", "--strict-mcp-config", "--permission-mode", "dontAsk", "--system-prompt", PROMPT]);
+    command.args([
+        "--safe-mode",
+        "--strict-mcp-config",
+        "--permission-mode",
+        "dontAsk",
+        "--system-prompt",
+        call.system,
+    ]);
     command.args(["--tools", "Read,Grep,Glob", "--disallowedTools"]);
     command.args(["Read(./.env)", "Read(./.env.*)", "Read(**/.env)", "Read(**/.env.*)"]);
-    command.current_dir(&work.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command.current_dir(call.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().context("could not run claude")?;
     let mut stdin = child.stdin.take().context("claude takes no text")?;
-    let message = redact(&message(work), &work.cwd, true).text;
+    let message = redact(&call.message, call.cwd, true).text;
     let talk = async {
         let write = async move {
             // One that ended before reading it says why by itself.
@@ -180,22 +209,31 @@ pub async fn review(work: &Work) -> anyhow::Result<Reviewed> {
         };
         tokio::join!(write, child.wait_with_output()).1
     };
-    let out = tokio::time::timeout(LIMIT, talk).await.context("it took too long")??;
-    let Ok(said) = serde_json::from_slice::<Value>(&out.stdout) else {
+    let out = tokio::time::timeout(call.limit, talk).await.context("it took too long")??;
+    let Ok(mut said) = serde_json::from_slice::<Value>(&out.stdout) else {
         let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
         bail!("{}", if why.is_empty() { "it said nothing".into() } else { text::head(&why, 200).to_string() });
     };
     ensure!(said["is_error"] != true, "{}", text::head(said["result"].as_str().unwrap_or("it failed"), 200));
-    let answer: Answer = serde_json::from_value(said["structured_output"].clone())
-        .context("it did not answer in the form it was asked for")?;
+    Ok((said["structured_output"].take(), Used::of(&said["usage"])))
+}
+
+/// Asks for the review.
+pub async fn review(work: &Work) -> anyhow::Result<Reviewed> {
+    let model = reviewer(&work.model);
+    let call = Call {
+        model,
+        effort: if work.small { "medium" } else { "high" },
+        system: PROMPT,
+        schema: schema(),
+        message: message(work),
+        cwd: &work.cwd,
+        limit: LIMIT,
+    };
+    let (said, used) = ask_claude(call).await?;
+    let answer: Answer = serde_json::from_value(said).context("it did not answer in the form it was asked for")?;
     ensure!(!answer.items.is_empty(), "it told nothing about what was asked");
     let (items, findings) = proven(&work.cwd, &work.facts, answer);
-    let n = |key: &str| said["usage"][key].as_u64().unwrap_or(0);
-    let used = Used {
-        tokens_in: n("input_tokens") + n("cache_creation_input_tokens"),
-        tokens_out: n("output_tokens"),
-        cache_read: n("cache_read_input_tokens"),
-    };
     Ok(Reviewed { model: model.into(), items, findings, used })
 }
 

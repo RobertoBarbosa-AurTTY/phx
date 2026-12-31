@@ -135,6 +135,26 @@ network or the disk: check only code that you would run. The checks stay on this
 Not there yet: rules of business and contracts, the comparison with how the tests were before the change, and a policy for
 each project.
 
+### Who approves
+
+An agent asks before it acts, and you answer. With `/autoapprove on` a reviewer answers for you and you only watch: under each
+action the chat shows who approved or refused it, and why. While it judges, **Answer it myself** gives the question back to you.
+
+| What is asked | Who answers |
+|---|---|
+| An edit of an ordinary file of the project | nobody: phx can undo it |
+| An ordinary command, a plan | DeepSeek, when its key is there; Claude when it is not, does not answer or is not sure |
+| Git, deleting, databases, production, installing, paid models, another agent, a file outside the project or hidden, or a script that does one of these | Claude, and only when your request includes it |
+| Anything in a project marked with `/work`, or asked by DeepSeek itself | Claude |
+| The commands that check a finished work | Claude |
+| A question about what you prefer | you |
+
+A refusal goes back to the agent with the reason. If no reviewer answers, you are asked. DeepSeek gets your last messages, the
+action and the script it runs, masked, so mark the projects of your company with `/work on` first. It can be wrong: it lowers
+the number of questions, and is not a sandbox. `/autoapprove off` turns it off, and it starts off.
+
+`cargo run -p phx-engine --example judge -- claude` (or `deepseek-flash`) measures it with good and dangerous requests.
+
 ### When a model says it is done
 
 phx does not take its word. At the end of a work that changed files, with any model, it looks at what changed since you asked,
@@ -151,7 +171,7 @@ what is left; the page keeps every round, and how each model usually delivers.
 - The reviewer is never the model that did the work: Opus reviews the others, and Sonnet reviews Opus. It uses your plan.
 - It is not believed either: phx looks each quote up in the files. An item without proof is "not verified", and a problem without
   proof is only a suggestion. It may make a verdict worse, and never turns a failed test into a good one.
-- The commands of the project run only after you allow them there, once; when a work changes the command, it is asked again.
+- The commands of the project run only after you (or the reviewer of `/autoapprove`) allow them there, once; when a work changes the command, it is asked again.
 - A question, a plan that waits for your yes, and what needs your decision (`BLOCKED:`) do not go back.
 - Writing to the model or **Stop** ends the check. `/delivery off` turns all of it off.
 

@@ -99,6 +99,8 @@ pub struct Asking {
     /// Why "always allow" does not cover it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub danger: Option<&'static str>,
+    /// The reviewer is about to answer it.
+    pub judging: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

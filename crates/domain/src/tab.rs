@@ -233,6 +233,26 @@ impl Tab {
         }
     }
 
+    pub fn request_mut(&mut self, request_id: &str) -> Option<&mut Permission> {
+        self.permission.iter_mut().chain(&mut self.waiting).find(|p| p.request_id == request_id)
+    }
+
+    /// The reviewer answered, in any order: requests are judged at the same time.
+    pub fn request_judged(&mut self, request_id: &str, judged: Judged) {
+        let Some(tool) = self.request_mut(request_id).map(|p| p.tool_id.clone()) else { return };
+        if self.permission.as_ref().is_some_and(|p| p.request_id == request_id) {
+            self.next_permission();
+        } else {
+            self.waiting.retain(|p| p.request_id != request_id);
+        }
+        self.change_tool(&tool, |b| {
+            if !judged.allowed {
+                b.status = ToolStatus::Denied;
+            }
+            b.judged = Some(Box::new(judged));
+        });
+    }
+
     fn next_permission(&mut self) {
         self.permission = (!self.waiting.is_empty()).then(|| self.waiting.remove(0));
     }
@@ -360,6 +380,7 @@ impl Tab {
                     input,
                     description,
                     danger: gathered.danger,
+                    judging: false,
                 });
                 if self.permission.is_none() {
                     self.next_permission();
@@ -467,6 +488,7 @@ impl Tab {
             diff: None,
             snapshot: None,
             undone: false,
+            judged: None,
         }));
     }
 

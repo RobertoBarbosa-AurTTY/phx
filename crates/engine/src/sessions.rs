@@ -518,7 +518,9 @@ impl Engine {
         match &event {
             SessionEvent::Permission { request_id, tool, input, .. } => {
                 gathered.danger = phx_domain::always_ask::always_ask(tool, input, &tab.cwd);
-                if gathered.danger.is_none() && tab.always_allow.contains(tool) {
+                // An edit that phx can undo needs no reviewer.
+                let plain = self.judges(tool) && edits::is_plain_edit(&tab.cwd, tool, input);
+                if gathered.danger.is_none() && (plain || tab.always_allow.contains(tool)) {
                     let decision = Decision::Allow { input: input.clone() };
                     return running.session.tell(ToSession::Respond { request_id: request_id.clone(), decision });
                 }
@@ -570,6 +572,9 @@ impl Engine {
         self.watch_tasks(i);
         self.watch_plan(i);
         match event {
+            SessionEvent::Permission { request_id, tool, .. } if self.judges(&tool) => {
+                self.judge_request(i, &request_id)
+            }
             SessionEvent::ToolResult { id, text, is_error: false } => {
                 if self.tabs[i].tool(&id).is_some_and(|t| t.name.starts_with("mcp__tickets__")) {
                     self.reload_tickets();
@@ -597,6 +602,9 @@ impl Engine {
     /// On the desktop, when nobody is looking at the tab.
     fn attention(&mut self, i: usize, event: &SessionEvent) {
         if self.active == i && self.clients.values().any(|c| c.focused) {
+            return;
+        }
+        if matches!(event, SessionEvent::Permission { tool, .. } if self.judges(tool)) {
             return;
         }
         let tab = &mut self.tabs[i];

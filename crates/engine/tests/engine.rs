@@ -215,6 +215,64 @@ fn permission_is_asked_and_a_push_is_never_always_allowed() {
 }
 
 #[test]
+fn the_reviewer_answers_for_the_user_and_gives_back_what_it_cannot_judge() {
+    sandboxed("the_reviewer_answers_for_the_user_and_gives_back_what_it_cannot_judge", |home| async move {
+        let mut slow = json!({"verdict": "allow", "why": "too late"});
+        slow["sleep"] = json!(3);
+        write(
+            &home,
+            "reviews.json",
+            json!([
+                {"verdict": "allow", "why": "you asked for it"},
+                {"verdict": "deny", "why": "nobody asked for a push"},
+                {"verdict": "unsure", "why": "cannot tell"},
+                slow,
+            ]),
+        );
+        let mut s = Screen::open(Place::Window, &home.join("work"));
+        s.say("/autoapprove on").await;
+        for (text, answer, why) in [
+            ("#push", "allowed", "you asked for it"),
+            ("#push again", "denied", "nobody asked for a push"),
+            ("#perm", "denied", "cannot tell"),
+        ] {
+            let before = s.blocks.len();
+            s.say(text).await;
+            s.until(answer, |s| {
+                s.blocks.len() > before + 1 && !s.busy() && s.blocks.last().is_some_and(|b| b["text"] == answer)
+            })
+            .await;
+            let tool = s.blocks.iter().rfind(|b| b["kind"] == "tool").unwrap();
+            assert_eq!(tool["judged"], json!({"by": "Opus", "allowed": answer == "allowed", "why": why}));
+        }
+        let asked = reviews(&home);
+        assert!(asked[1].contains("#push again") && asked[1].contains("changes git history"), "{}", asked[1]);
+
+        // The user is faster than the reviewer, whose answer then changes nothing.
+        s.say("#perm mine").await;
+        s.until("it is being judged", |s| s.now["tab"]["permission"]["judging"] == true).await;
+        let id = s.now["tab"]["permission"]["requestId"].clone();
+        s.ask(json!({"do": "permit", "tab": s.tab(), "requestId": id, "choice": "deny"})).await;
+        s.rest().await;
+
+        // Nothing left in reviews.json: the reviewer is gone, and that is never a yes.
+        while reviews(&home).len() < 4 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        write(&home, "reviews.json", json!([]));
+        s.say("#perm alone").await;
+        s.until("the question", |s| s.now["tab"]["permission"]["judging"] == false).await;
+        assert!(s.said("notice", "the reviewer could not judge Bash"));
+        let id = s.now["tab"]["permission"]["requestId"].clone();
+        s.ask(json!({"do": "permit", "tab": s.tab(), "requestId": id, "choice": "allow"})).await;
+        s.rest().await;
+        let given = log(&home).iter().filter_map(|l| l["permission"].as_str().map(String::from)).collect::<Vec<_>>();
+        assert_eq!(given, ["allow", "deny", "deny", "deny", "allow"]);
+        s.phx.close().await;
+    });
+}
+
+#[test]
 fn secrets_are_masked_before_they_leave() {
     sandboxed("secrets_are_masked_before_they_leave", |home| async move {
         std::fs::write(home.join("work/.env"), "DB_PASSWORD=correct-horse-battery\n").unwrap();
@@ -794,6 +852,7 @@ fn the_commands_of_a_project_run_only_with_leave() {
                 {"files": {"a.js": "the_end = 1\n"}},
                 {"files": {"a.js": "the_end = 1;\n"}},
                 {"files": {"a.js": "the_end = 1; \n", "package.json": package("exit 1")}},
+                {"files": {"a.js": "the_end = 1;  \n", "package.json": package("echo '# pass 2'")}},
             ]),
         );
         let ran = || std::fs::read_to_string(home.join("ran")).unwrap_or_default().lines().count();
@@ -818,6 +877,14 @@ fn the_commands_of_a_project_run_only_with_leave() {
         s.ask(press("skip", &card)).await;
         s.until("the end", |s| cards(s)[2].0 == "done").await;
         assert!(ran() == 2 && s.blocks.last().unwrap()["lines"].to_string().contains("you did not allow"));
+
+        // With the reviewer nobody is asked, and it is told what is odd about the command.
+        write(&home, "reviews.json", json!([{"verdict": "allow", "why": "only the tests"}, good]));
+        s.say("/autoapprove on").await;
+        s.say("four #work").await;
+        s.until("the end, without a question", |s| cards(s).len() == 4 && cards(s)[3].0 == "done").await;
+        assert!(ran() == 3 && s.said("notice", "Opus allowed the commands of the check: only the tests"));
+        assert!(reviews(&home).iter().any(|r| r.contains("the command was changed in this same work")));
         s.phx.close().await;
     });
 }

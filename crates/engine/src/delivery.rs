@@ -7,7 +7,7 @@ use crate::review::{self, Reviewed, Work};
 use phx_base::{format, shell, text};
 use phx_domain::conversations::{Carried, carried_over};
 use phx_domain::state::{
-    Block, DeliveryBlock, DeliveryLine, DeliveryState, Mark, Mode, Queued, SENT_BACK, Task, ToolStatus, next_id,
+    Block, DeliveryBlock, DeliveryLine, DeliveryState, Mark, Mode, Queued, SENT_BACK, Task, Tone, ToolStatus, next_id,
 };
 use phx_domain::{model, rules, tasks};
 use phx_models::choices;
@@ -389,14 +389,41 @@ impl Engine {
             } else {
                 "may phx run these commands of the project at the end of each work?"
             };
-            let card = e.card(i, DeliveryState::Ask, why.into());
-            let commands = seen.plan.commands.iter().map(phx_trust::Planned::shown).collect();
-            e.tabs[i].change_delivery(&card, |b| b.commands = commands);
-            if let Some(d) = e.deliveries.0.get_mut(&id) {
-                d.asking = Some(seen);
+            if !e.judges("Bash") {
+                return e.delivery_ask(i, seen, why);
             }
-            e.notify_delivery(i, "May phx check the work?");
+            // The commands come from files of the project, which nobody vouched for: never judged as ordinary.
+            e.card(i, DeliveryState::Checking, "the reviewer is judging the commands of the check".into());
+            let commands: Vec<String> = seen.plan.commands.iter().map(phx_trust::Planned::shown).collect();
+            let input = serde_json::json!({ "command": commands.join("\n") });
+            let mut case = e.case(i, "Bash", input.as_object().unwrap_or(&Default::default()), None);
+            case.description = Some("phx checks the finished work with the types and the tests of the project".into());
+            case.danger =
+                Some(if changed { "the command was changed in this same work" } else { "code of the project" }.into());
+            e.judge(case, move |e, judged| {
+                let Some(i) = e.checking(&id, serial) else { return };
+                match judged {
+                    Ok(judged) => {
+                        let what = if judged.allowed { "allowed" } else { "refused" };
+                        let line = format!("{} {what} the commands of the check: {}", judged.by, judged.why);
+                        e.tabs[i].notice(line, Tone::Info);
+                        e.delivery_run(i, seen, judged.allowed);
+                    }
+                    Err(_) => e.delivery_ask(i, seen, why),
+                }
+            });
         });
+    }
+
+    fn delivery_ask(&mut self, i: usize, seen: Seen, why: &str) {
+        let card = self.card(i, DeliveryState::Ask, why.into());
+        let commands = seen.plan.commands.iter().map(phx_trust::Planned::shown).collect();
+        self.tabs[i].change_delivery(&card, |b| b.commands = commands);
+        let id = self.tabs[i].id.clone();
+        if let Some(d) = self.deliveries.0.get_mut(&id) {
+            d.asking = Some(seen);
+        }
+        self.notify_delivery(i, "May phx check the work?");
     }
 
     /// `run`, `always`, `skip` and `stop`, the buttons of a card.
@@ -461,7 +488,8 @@ impl Engine {
         facts.extend(tab.blocks.iter().filter_map(|b| match &**b {
             Block::Tool(t) if t.status == ToolStatus::Denied && t.started_at >= d.began_at => {
                 let what = serde_json::to_string(&t.input).unwrap_or_default();
-                Some(format!("The user denied: {} {}", t.name, text::head(&what, 300)))
+                let who = if t.judged.is_some() { "reviewer of permissions" } else { "user" };
+                Some(format!("The {who} denied: {} {}", t.name, text::head(&what, 300)))
             }
             _ => None,
         }));

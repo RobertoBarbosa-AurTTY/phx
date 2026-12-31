@@ -362,8 +362,9 @@ impl Engine {
                     }
                 }
             }
-            SessionEvent::Permission { tool_id, .. } => {
-                self.live_event(i, tool_id, What::Waiting { why: "your permission".into() });
+            SessionEvent::Permission { tool_id, tool, .. } => {
+                let why = if self.judges(tool) { "the reviewer" } else { "your permission" };
+                self.live_event(i, tool_id, What::Waiting { why: why.into() });
             }
             SessionEvent::ToolResult { id, text, is_error } if self.watched.live.contains_key(id) => {
                 let denied = self.tabs[i].tool(id).is_some_and(|t| t.status == ToolStatus::Denied);

@@ -70,6 +70,14 @@ const Tool = memo(function Tool({ b, open: wanted }: { b: ToolBlock; open: boole
         <span className="min-w-0 truncate">{about(b)}</span>
         <span className="ml-auto shrink-0 pl-2 text-xs">{b.undone ? "undone" : b.status === "denied" ? "denied" : b.durationMs !== undefined ? seconds(b.durationMs) : ""}</span>
       </button>
+      {b.judged && (
+        <p className={`ml-[1.375rem] flex items-start gap-1.5 text-xs ${b.judged.allowed ? "text-dim" : "text-yellow"}`}>
+          <Icon name="reviewer" className="mt-0.5 size-3.5" />
+          <span className="min-w-0 break-words">
+            {b.judged.allowed ? "approved" : "refused"} by {b.judged.by}: {b.judged.why}
+          </span>
+        </p>
+      )}
       {b.diff && (
         <div className={`my-1.5 ml-[1.375rem] ${b.undone ? "opacity-45" : ""}`}>
           <DiffView diff={b.diff} />
