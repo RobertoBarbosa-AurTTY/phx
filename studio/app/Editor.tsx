@@ -916,7 +916,6 @@ export default function Editor({
         if (ui.leftW) setLeftW(Math.max(RAIL_W + 244, ui.leftW));
         if (ui.rightW) setRightW(ui.rightW);
         if (Array.isArray(ui.favorites)) setFavorites(ui.favorites);
-        if (ui.mode) setMode(ui.mode);
       } else {
         queueMicrotask(() => fitRef.current());
       }

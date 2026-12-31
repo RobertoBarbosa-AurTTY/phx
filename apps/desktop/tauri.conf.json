@@ -18,7 +18,7 @@
         "img-src": "'self' data: blob: phx: http://phx.localhost",
         "font-src": "'self' data:",
         "media-src": "'self' data: blob:",
-        "connect-src": "'self' ipc: http://ipc.localhost blob: data:",
+        "connect-src": "'self' ipc: http://ipc.localhost blob: data: https://api.openai.com https://api.anthropic.com https://generativelanguage.googleapis.com https://api.deepseek.com",
         "worker-src": "'self' blob:",
         "frame-src": "'self' https://www.youtube-nocookie.com",
         "object-src": "'none'",
