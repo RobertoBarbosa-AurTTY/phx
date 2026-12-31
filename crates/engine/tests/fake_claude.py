@@ -277,6 +277,7 @@ while True:
         log({"control": "interrupt-idle"})
         out({"type": "control_response", "response": {"subtype": "success", "request_id": msg.get("request_id")}})
     elif msg.get("type") == "control_request" and msg.get("request", {}).get("subtype") == "stop_task":
+        log({"control": "stop_task"})
         task = {"type": "system", "task_id": msg["request"]["task_id"]}
         out({**task, "subtype": "task_updated", "patch": {"status": "killed"}})
         out({**task, "subtype": "task_notification", "status": "stopped", "summary": ""})

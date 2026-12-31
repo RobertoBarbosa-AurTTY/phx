@@ -64,13 +64,13 @@ through a re-export with another name, and does not read other languages yet.
 
 The window's **AgentOps** tab shows who works on each request while it is answered, and what was done before:
 
-- **Live**: the conversation, which coordinates, and each agent with its model, task, state and last sign of life.
-- **Graph**: who handed work to whom, and which part must end before another; while nobody works, the team that may.
-- **Tasks**: the parts of the request: what waits and for what, what runs, what ended and what failed.
-- **Timeline**: every event, with filters.
+- **Now**: the conversation, which coordinates, and below it each part of the request, under what must end before it: who does
+  it, on which model, what it is doing, and whether it waits for you, with a button that takes you to the chat. A click shows
+  what an agent did. Before anything is handed out, the team: who this conversation can call, and who is out of reach and why.
+- **History**: every event, with filters. The title of the page chooses the request.
 - **Costs**: tokens and price by model, exact, and the tokens of each agent as Claude Code counts them. It does not tell what
   each agent cost, so that is not shown. Claude is in the plan; DeepSeek is tokens × price list.
-- **Agents**: the team, to turn on or off, change and add to.
+- **Team**: the agents, to turn on or off, change and add to.
 
 **The team** is a folder, `~/.config/phoenix-a/team`, with one Markdown file per agent: architect, developer, debugger,
 tester, reviewer and researcher to start from. The header has `name`, `description`, `model`, `can` (`read`, `edit`, `test`),

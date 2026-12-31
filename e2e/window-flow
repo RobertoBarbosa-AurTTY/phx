@@ -34,6 +34,17 @@ sleep 0.5
 keys Escape
 heard '"control": "interrupt"'
 
+step "an agent at work is seen and stopped in AgentOps"
+input
+say "#team"
+heard '"user": "#team"'
+sleep 1
+click 548 21
+sleep 1; picture "$shots/4-agentops.png"
+click 1215 167
+heard '"control": "stop_task"'
+click 128 21
+
 step "closing and opening brings the conversation back"
 stop
 start

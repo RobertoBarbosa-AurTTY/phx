@@ -7,7 +7,7 @@ const SIDE = 28;
 const TOOL = "grid h-8 min-w-8 place-items-center rounded-lg px-2 text-xs text-dim tabular-nums hover:bg-selected hover:text-white";
 
 /** A drawing moved by its background and zoomed by the wheel, as in the architecture tab. It fits by itself until it is moved. */
-export function PanZoom({ width, height, bottom, label, plain, children }: { width: number; height: number; /** Room taken by what floats below. */ bottom: number; label: string; /** Without the dots, and with the buttons below. */ plain?: boolean; children: ReactNode }) {
+export function PanZoom({ width, height, bottom, right = 0, top = 0, label, plain, children }: { width: number; height: number; /** Room taken by what floats below. */ bottom: number; /** And at the right. */ right?: number; /** And above. */ top?: number; label: string; /** Without the dots, and with the buttons below. */ plain?: boolean; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ x: 0, y: 0, k: 1 });
   const moved = useRef(false);
@@ -16,10 +16,10 @@ export function PanZoom({ width, height, bottom, label, plain, children }: { wid
   const fit = useCallback(() => {
     const el = box.current;
     if (!el) return;
-    const [w, h] = [Math.max(200, el.clientWidth - SIDE * 2), Math.max(200, el.clientHeight - SIDE - bottom)];
+    const [w, h] = [Math.max(200, el.clientWidth - right - SIDE * 2), Math.max(200, el.clientHeight - SIDE - top - bottom)];
     const k = Math.max(MIN, Math.min(1.25, w / width, h / height));
-    setView({ k, x: SIDE + (w - width * k) / 2, y: SIDE + Math.max(0, (h - height * k) / 2) });
-  }, [width, height, bottom]);
+    setView({ k, x: SIDE + (w - width * k) / 2, y: SIDE + top + Math.max(0, (h - height * k) / 2) });
+  }, [width, height, bottom, right, top]);
   useLayoutEffect(() => {
     if (!moved.current) fit();
     const seen = new ResizeObserver(() => !moved.current && fit());

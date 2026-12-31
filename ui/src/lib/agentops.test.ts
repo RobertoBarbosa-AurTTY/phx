@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { type AgentEvent, BOX, coordinator, costsOf, lookOf, membersOf, partsOf, placeRun, reasonOf, type Role, runsOf, seenPart, standing, timeline, tryOut } from "./agentops";
+import { type AgentEvent, coordinator, costsOf, inReach, lineOf, lookOf, membersOf, NODE, onDeepSeek, partsOf, placeRun, reasonOf, type Role, runsOf, seenPart, standing, tally, timeline, tryOut } from "./agentops";
 import { QUIET_MS } from "./team";
 
 const run = (id: string, at: number): AgentEvent => ({ at, run: id, kind: "run", project: "p", title: id, provider: "claude", model: "opus" });
@@ -41,7 +41,8 @@ test("events whose beginning was not read are left out; the newest run comes fir
 test("who coordinates waits for the user first, then for its agents", () => {
   const [r] = seen();
   expect(coordinator(r!, { busy: true, asking: true }).text).toBe("waiting for you");
-  expect(coordinator(r!, { busy: true, asking: false }).text).toBe("waiting for 1 agent");
+  expect(coordinator(r!, { busy: true, asking: true }).look).toBe("waiting");
+  expect(coordinator(r!, { busy: true, asking: false })).toEqual({ look: "running", text: "waiting for 1 agent" });
   const over = seen([], [])[0]!;
   expect([coordinator(over, { busy: true, asking: false }).look, coordinator(over, undefined).look]).toEqual(["running", "lost"]);
   const ended = seen([{ at: 9, run: "r", kind: "ended", status: "ok" }], [])[0]!;
@@ -55,17 +56,31 @@ test("the timeline is newest first and filters by what the agent is", () => {
   expect(timeline(events, runs, { kind: "ended", status: "error" }).map((l) => l.at)).toEqual([5]);
 });
 
-test("no box is over another, and no line passes behind one", () => {
-  for (const n of [1, 2, 5, 9]) {
-    const { top, boxes, lines, width, height } = placeRun(Array.from({ length: n }, () => []));
-    const all = [top, ...boxes];
+/** What a node takes: the circle and the text at its right. */
+const boxOf = (n: { x: number; y: number }) => ({ left: n.x - NODE.r, right: n.x + NODE.r + NODE.text, top: n.y - NODE.r, bottom: n.y + NODE.r });
+
+test("no node is over another, and all are inside the drawing", () => {
+  for (const needs of [[[]], [[], []], [[], [], [], [], []], Array.from({ length: 9 }, () => []), [[], [0], [0], [0], [1, 2, 3]]]) {
+    const { top, nodes, width, height } = placeRun(needs);
+    const all = [top, ...nodes].map(boxOf);
     for (const [i, a] of all.entries()) {
-      expect(a.x >= 0 && a.x + BOX.w <= width && a.y + BOX.h <= height).toBe(true);
-      for (const b of all.slice(i + 1)) expect(Math.abs(a.x - b.x) >= BOX.w || Math.abs(a.y - b.y) >= BOX.h).toBe(true);
+      expect(a.left >= 0 && a.right <= width && a.top >= 0 && a.bottom <= height).toBe(true);
+      for (const b of all.slice(i + 1)) expect(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top).toBe(true);
     }
-    for (const d of lines) {
-      const x = Number(d.match(/H([\d.]+)V/)![1]);
-      expect(boxes.every((b) => x < b.x || x > b.x + BOX.w)).toBe(true);
+  }
+});
+
+test("a line past other rows never goes behind a node", () => {
+  // The last needs the first too; five side by side take two rows.
+  for (const needs of [[[], [0], [0], [1, 2, 0]], [[], [], [], [], [], [0, 1, 2, 3, 4]], [[], [0], [1], [2, 0]]]) {
+    const { top, nodes, edges } = placeRun(needs);
+    const long = edges.filter((e) => e.way);
+    expect(long.length).toBeGreaterThan(0);
+    for (const { way, from, to } of long) {
+      const [a, b] = [from === undefined ? top : nodes[from]!, nodes[to]!];
+      const passed = nodes.filter((n) => n.y > a.y && n.y < b.y).map(boxOf);
+      expect(passed.length).toBeGreaterThan(0);
+      expect(passed.every((n) => way!.x < n.left || way!.x > n.right)).toBe(true);
     }
   }
 });
@@ -144,11 +159,39 @@ test("a task waits for what it needs, and says for what", () => {
 });
 
 test("each part is drawn below what it needs, also in a circle", () => {
-  const { boxes, arrows, lines } = placeRun([[], [0], [0, 1], []]);
-  expect(boxes[0]!.y).toBe(boxes[3]!.y);
-  expect(boxes[1]!.y).toBeGreaterThan(boxes[0]!.y);
-  expect(boxes[2]!.y).toBeGreaterThan(boxes[1]!.y);
-  expect([arrows.length, lines.length]).toEqual([3, 4]);
-  expect(new Set(boxes.map((b) => `${b.x} ${b.y}`)).size).toBe(4);
-  expect(placeRun([[1], [0]]).boxes).toHaveLength(2);
+  const { nodes, edges, steps } = placeRun([[], [0], [0, 1], []]);
+  expect(nodes[0]!.y).toBe(nodes[3]!.y);
+  expect(nodes[1]!.y).toBeGreaterThan(nodes[0]!.y);
+  expect(nodes[2]!.y).toBeGreaterThan(nodes[1]!.y);
+  // What needs nothing comes from who coordinates.
+  expect(edges.map((e) => [e.from, e.to])).toEqual([[undefined, 0], [0, 1], [0, 2], [1, 2], [undefined, 3]]);
+  expect(steps.map((s) => s.word)).toEqual(["first", "then", "last"]);
+  expect(placeRun([[], []]).steps).toEqual([]);
+  expect(placeRun([[1], [0]]).nodes).toHaveLength(2);
+  expect(placeRun([])).toMatchObject({ nodes: [], edges: [] });
+});
+
+test("each part says in a few words what it is doing", () => {
+  const task = (n: string, status: "pending" | "completed", needs: string[] = []): AgentEvent => ({ at: 1, run: "r", kind: "task", task: n, title: `t${n}`, status, needs });
+  const start = (at: number, agent: string, n: string): AgentEvent => ({ at, run: "r", agent, kind: "started", task_number: n, name: "dev", task: "t", provider: "claude" });
+  const all: AgentEvent[] = [
+    run("r", 0),
+    ...[task("1", "completed"), task("2", "pending"), task("3", "pending"), task("4", "pending", ["1", "2", "3"]), task("5", "pending"), task("6", "pending")],
+    ...[start(1000, "a", "1"), start(1000, "b", "2"), start(1000, "c", "3"), start(1000, "d", "5")],
+    { at: 66_000, run: "r", agent: "a", kind: "ended", status: "ok" },
+    { at: 66_000, run: "r", agent: "b", kind: "action", doing: "Edit · month.ts", actions: 1 },
+    { at: 66_000, run: "r", agent: "c", kind: "waiting", why: "your permission" },
+    { at: 66_000, run: "r", agent: "d", kind: "ended", status: "error" },
+  ];
+  const [r] = runsOf({ events: all, current: [{ tab: "t", run: "r", live: ["b", "c"] }] });
+  const parts = partsOf(r!);
+  const lines = parts.map((p) => lineOf(p, parts, true, 70_000));
+  expect(lines.map((l) => l.text)).toEqual(["done in 1m05", "Edit · month.ts", "needs your permission", "starts after #2 and #3", "failed after 1m05", "not started yet"]);
+  expect(tally(lines.map((l) => l.look))).toEqual({ done: 1, working: 1, waiting: 1, next: 2, failed: 1, stopped: 0 });
+});
+
+test("who a conversation can call depends on its model", () => {
+  const role = (standing: Role["standing"]): Role => ({ id: "x", name: "x", description: "", model: "m", can: [], minutes: 1, standing, prompt: "", path: "" });
+  expect(["deepclaude-pro", "deepseek-v4-pro", "deepseek", "opus", "grok"].map(onDeepSeek)).toEqual([true, true, true, false, false]);
+  expect((["ready", "deepseek", "off", "unconnected"] as const).map((s) => [inReach(role(s), false), inReach(role(s), true)])).toEqual([[true, true], [false, true], [false, false], [false, false]]);
 });

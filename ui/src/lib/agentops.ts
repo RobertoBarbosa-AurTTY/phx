@@ -180,7 +180,8 @@ export interface Seen {
 export function coordinator(run: Run, tab: Omit<Tab, "id"> | undefined): Seen {
   const live = run.agents.filter(isLive).length;
   if (tab?.asking) return { look: "waiting", text: "waiting for you" };
-  if (live) return { look: "waiting", text: `waiting for ${live} agent${live === 1 ? "" : "s"}` };
+  // At work through them: "waiting" is only for what waits for the user.
+  if (live) return { look: "running", text: `waiting for ${live} agent${live === 1 ? "" : "s"}` };
   if (tab?.busy) return { look: "running" };
   return { look: run.lead.endedAt ? run.lead.status : "lost" };
 }
@@ -328,11 +329,26 @@ export function timeline(events: AgentEvent[], runs: Run[], f: Filters, every = 
   return lines.filter(fits).reverse();
 }
 
-export const BOX = { w: 270, h: 88 };
-const GAP = { x: 36, y: 64 };
+/** A node of the drawing: its circle, and the text at its right. */
+export const NODE = { r: 34, text: 240 };
+const CELL = { w: 352, h: 172, /** From the left of its cell to the middle of the circle. */ x: 58, /** From the left of the cell to the free way down, before the circle. */ way: 6 };
+/** Room for "first", "then" and "last". */
+const STEPS = 84;
+export interface Point {
+  x: number;
+  y: number;
+}
+export interface Edge {
+  /** None: from who coordinates. */
+  from?: number;
+  to: number;
+  d: string;
+  /** Where it goes down past the rows between its ends. */
+  way?: { x: number; rows: number[] };
+}
 /**
- * Where the boxes go: who coordinates on top, the parts below, each under what it needs. `needs`: for each part, the
- * positions of those that come before it.
+ * Where the circles go: who coordinates on top, the parts below, each under what it needs. `needs`: for each part, the
+ * positions of those that come before it. What needs nothing comes from who coordinates.
  */
 export function placeRun(needs: number[][]) {
   const depths = needs.map(() => 0);
@@ -341,22 +357,55 @@ export function placeRun(needs: number[][]) {
   const layers = [...new Set(depths)].sort((a, b) => a - b).map((d) => depths.flatMap((x, i) => (x === d ? [i] : [])));
   const perRow = Math.max(1, Math.min(4, layers.length > 1 ? Math.max(...layers.map((l) => l.length)) : Math.ceil(Math.sqrt(needs.length * 1.5))));
   const rows = layers.flatMap((l) => Array.from({ length: Math.ceil(l.length / perRow) }, (_, i) => l.slice(i * perRow, (i + 1) * perRow)));
-  const row = BOX.w + GAP.x;
-  const width = perRow * row;
-  const top = { x: (width - BOX.w + GAP.x) / 2, y: 0 };
-  const boxes = needs.map(() => ({ x: 0, y: 0 }));
-  rows.forEach((r, y) => r.forEach((i, x) => (boxes[i] = { x: GAP.x + x * row, y: (y + 1) * (BOX.h + GAP.y) })));
-  const bus = BOX.h + GAP.y / 2;
-  // Down the space at the left of the column, never behind a box: that would look like one agent leading another.
-  const lines = boxes.map(({ x, y }) => `M${top.x + BOX.w / 2} ${BOX.h}V${bus}H${x - GAP.x / 2}V${y + BOX.h / 2}H${x}`);
-  // From below what comes before to above what waits for it; past the rows between them, down the right of the column.
-  const arrows = needs.flatMap((of, i) =>
-    of.map((n) => {
-      const [from, to] = [boxes[n]!, boxes[i]!];
-      const [out, into] = [from.y + BOX.h + GAP.y / 2, to.y - GAP.y / 2];
-      const past = out === into ? "" : `H${to.x + BOX.w + 8}V${into}`;
-      return `M${from.x + BOX.w / 2} ${from.y + BOX.h}V${out}${past}H${to.x + BOX.w / 2}V${to.y - 3}`;
-    }),
-  );
-  return { top, boxes, lines, arrows, width, height: (rows.length + 1) * (BOX.h + GAP.y) - GAP.y };
+  const left = layers.length > 1 ? STEPS : 0;
+  // A row with fewer is centered.
+  const at = (count: number, i: number, row: number): Point => ({ x: left + ((perRow - count) / 2 + i) * CELL.w + CELL.x, y: NODE.r + 10 + (row + 1) * CELL.h });
+  const top = at(1, 0, -1);
+  const nodes = needs.map(() => top);
+  const rowOf = needs.map(() => 0);
+  rows.forEach((r, y) => r.forEach((i, x) => ((nodes[i] = at(r.length, x, y)), (rowOf[i] = y))));
+
+  const reach = NODE.r + 6;
+  const curve = (a: Point, b: Point) => `C${a.x} ${(a.y + b.y) / 2 + 18} ${b.x} ${(a.y + b.y) / 2 - 18} ${b.x} ${b.y}`;
+  const link = (from: number | undefined, to: number): Edge => {
+    const [a, b] = [from === undefined ? top : nodes[from]!, nodes[to]!];
+    const [first, last] = [from === undefined ? -1 : rowOf[from]!, rowOf[to]!];
+    const [out, into] = [{ x: a.x, y: a.y + reach }, { x: b.x, y: b.y - reach }];
+    if (last === first + 1) return { from, to, d: `M${out.x} ${out.y}${curve(out, into)}` };
+    // Past the rows between them, where none of them has a circle or a text. The two sides are always free.
+    const [low, high] = [Math.min(first + 1, last), Math.max(first, last - 1)];
+    const between = Array.from({ length: high - low + 1 }, (_, i) => low + i);
+    const free = (x: number) => between.every((r) => rows[r]!.every((i) => x < nodes[i]!.x - reach || x > nodes[i]!.x + NODE.r + NODE.text));
+    const ways = Array.from({ length: perRow * 2 + 1 }, (_, i) => left + (i * CELL.w) / 2 + CELL.way).filter(free);
+    const x = ways.reduce((best, w) => (Math.abs(w - b.x) < Math.abs(best - b.x) ? w : best));
+    const [enter, leave] = [{ x, y: a.y + CELL.h - reach }, { x, y: b.y - CELL.h + reach }];
+    return { from, to, d: `M${out.x} ${out.y}${curve(out, enter)}V${leave.y}${curve(leave, into)}`, way: { x, rows: between } };
+  };
+  const edges = needs.flatMap((of, i) => (of.length ? of.map((n) => link(n, i)) : [link(undefined, i)]));
+  const steps = layers.length > 1 ? layers.map((l, i) => ({ y: nodes[l[0]!]!.y, word: i === 0 ? "first" : i === layers.length - 1 ? "last" : "then" })) : [];
+  return { top, nodes, edges, steps, width: left + perRow * CELL.w + CELL.way * 2, height: NODE.r * 2 + 20 + rows.length * CELL.h };
+}
+
+/** Whether a conversation on this model runs on DeepSeek (crates/domain/src/model.rs). */
+export const onDeepSeek = (model: string) => /^(deepclaude|deepseek)\b/.test(model.toLowerCase());
+/** Whether the conversation can call it. */
+export const inReach = (role: Role, deepseek: boolean) => role.standing === "ready" || (deepseek && role.standing === "deepseek");
+
+/** How many parts stand in each way, for one line. */
+export function tally(looks: Look[]) {
+  const count = (...of: Look[]) => looks.filter((l) => of.includes(l)).length;
+  return { done: count("ok"), working: count("running", "quiet"), waiting: count("waiting"), next: count("pending", "blocked"), failed: count("error", "timeout"), stopped: count("stopped", "lost") };
+}
+
+/** What a part is doing, in a few words: its last action while it runs. */
+export function lineOf(part: Part, parts: Part[], active: boolean, now: number): Seen & { text: string } {
+  const { look, text } = seenPart(part, parts, active, now);
+  const last = part.agents.at(-1);
+  const took = last?.endedAt ? elapsed(last.endedAt - last.startedAt) : undefined;
+  if (look === "running" && last?.status === "running") return { look, text: last.log.at(-1)?.text ?? "starting…" };
+  if (look === "waiting") return { look, text: `needs ${last?.why ?? "you"}` };
+  if (look === "ok") return { look, text: text ?? (took ? `done in ${took}` : "done") };
+  if (look === "blocked") return { look, text: `starts after ${openNeeds(part, parts).map((p) => `#${p.number}`).join(" and ")}` };
+  if (look === "error") return { look, text: took ? `failed after ${took}` : "failed" };
+  return { look, text: text ?? { pending: "not started yet", timeout: "out of time", stopped: "stopped", lost: "not followed" }[look as string] ?? look };
 }

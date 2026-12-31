@@ -1,4 +1,4 @@
-import { Flag, Keyboard, Mic, MicOff, Volume2, VolumeX, Gauge, RefreshCw, Zap, Check, CircleCheck, CircleDot, FileText, GitBranch, Image as Picture, LoaderCircle, Pencil, Reply, Square, Terminal, TriangleAlert, Undo2, Workflow, Wrench, ArrowLeft, BookOpen, ChevronLeft, ChevronRight, Copy, ListTree, Archive, Maximize2, Minimize2, Minus, Pause, Play, LocateFixed, Search, X, ArchiveRestore, Bot, ChevronDown, Circle, CornerDownLeft, Folder, Link2, PanelLeft, Plus, RotateCcw, Ticket, Trash2, Box, Cloud, Cog, Database, Globe, HardDrive, ListOrdered, Redo2, Server, AppWindow, Smartphone, DoorOpen, Scale, Network, ShieldCheck, ShieldOff, Radio, Clock, Mail, Activity, ChartColumn, KeyRound, Sparkles, Boxes } from "lucide-react";
+import { Flag, Keyboard, Mic, MicOff, Volume2, VolumeX, Gauge, RefreshCw, Zap, Check, CircleCheck, CircleDot, FileText, GitBranch, Image as Picture, LoaderCircle, Pencil, Reply, Square, Terminal, TriangleAlert, Undo2, Workflow, Wrench, ArrowLeft, BookOpen, ChevronLeft, ChevronRight, Copy, ListTree, Archive, Maximize2, Minimize2, Minus, Pause, Play, LocateFixed, Search, X, ArchiveRestore, Bot, ChevronDown, Circle, CornerDownLeft, Folder, Link2, PanelLeft, Plus, RotateCcw, Ticket, Trash2, Box, Cloud, Cog, Database, Globe, HardDrive, ListOrdered, Redo2, Server, AppWindow, Smartphone, DoorOpen, Scale, Network, ShieldCheck, ShieldOff, Radio, Clock, Mail, Activity, ChartColumn, KeyRound, Sparkles, Boxes, Asterisk, Bug, CodeXml, DraftingCompass, FlaskConical, ScanEye, Telescope } from "lucide-react";
 
 /** Every icon comes from Lucide, through here: one family, one size, one thin line. */
 const ICONS = {
@@ -77,6 +77,13 @@ const ICONS = {
   key: KeyRound,
   sparkles: Sparkles,
   vectors: Boxes,
+  lead: Asterisk,
+  architect: DraftingCompass,
+  developer: CodeXml,
+  debugger: Bug,
+  tester: FlaskConical,
+  reviewer: ScanEye,
+  researcher: Telescope,
 } as const;
 
 /** Gray at rest; the color lights up only while the mouse is on the `group` around the icon. */
