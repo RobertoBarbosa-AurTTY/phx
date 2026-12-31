@@ -14,6 +14,7 @@ pub mod notes;
 pub mod redact;
 pub mod reply;
 pub mod roll;
+pub mod rules;
 pub mod session;
 pub mod state;
 pub mod tab;

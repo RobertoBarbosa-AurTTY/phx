@@ -11,12 +11,14 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use tokio::sync::Semaphore;
 
-pub const PROMPT: &str = "Library: the user's own technical books are indexed (mcp__library__library_search, library_read, library_books).
+pub const PROMPT: &str =
+    "Library: the user's own technical books are indexed (mcp__library__library_search, library_read, library_books).
 Consult them only when the user asks for it (the books, the library, a book or a page), or when the step of a study
 plan you are teaching lists pages to read. Never search them on your own for a code or design problem.
 When you do use them, cite each passage as library:<slug>#p<page>, exactly as the search returns it:
-phx turns it into a link that opens the page in its reader. Do not cite pages you did not get from the tools.
-The library tools are deferred: load them with ToolSearch (select:mcp__library__library_search,mcp__library__library_read,mcp__library__library_books) before the first use.";
+phx turns it into a link that opens the page in its reader. Do not cite pages you did not get from the tools.";
+/// Only Claude Code defers tools.
+pub const LOAD: &str = "The library tools are deferred: load them with ToolSearch (select:mcp__library__library_search,mcp__library__library_read,mcp__library__library_books) before the first use.";
 
 const SCRIPT: &str = include_str!("../../../python/library.py");
 const LIMIT: Duration = Duration::from_secs(20);

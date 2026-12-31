@@ -65,7 +65,7 @@ impl Server {
     pub fn allowed(self) -> &'static [&'static str] {
         match self {
             Self::Tickets => &["ticket_open", "ticket_status", "ticket_list"],
-            Self::Memory => &["memory_save", "memory_read"],
+            Self::Memory => &["memory_save", "memory_read", "rule_save", "rule_forget"],
             Self::Radar | Self::Codetrust => &[],
             Self::Deepseek => &["summarize_document", "extract", "discard_delegation"],
             Self::Codegraph => &codegraph::TOOLS,

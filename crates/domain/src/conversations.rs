@@ -168,15 +168,35 @@ pub fn search(all: &[Arc<Stored>], query: &str) -> Vec<(Arc<Stored>, String)> {
         .collect()
 }
 
-/// The end of a conversation, for a model that has no session of its own to resume.
-pub fn carried_over(messages: &[Said]) -> String {
-    const LIMIT: usize = 40_000;
+/// What a model is told of a conversation its own session does not have. It goes with a message, not with the system prompt:
+/// that way it stays in the new session, also after phx is opened again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Carried {
+    /// The same conversation, which was with another program or whose session is gone.
+    Same,
+    /// The last one of the folder, for a conversation that begins.
+    Previous,
+}
+
+pub fn carried_over(messages: &[Said], how: Carried) -> String {
+    let (limit, tag, why) = match how {
+        Carried::Same => (
+            100_000,
+            "conversation",
+            "This conversation started earlier, with another model or session. phx kept it: go on from here, as the same conversation.",
+        ),
+        Carried::Previous => (
+            20_000,
+            "previous-conversation",
+            "The last conversation in this folder, maybe with another model. If the user goes on with it, start from where it stopped, without asking what it was; if they ask for something else, leave it aside.",
+        ),
+    };
     let who = |m: &Said| if m.role == Role::User { "User" } else { "Assistant" };
     let text = messages.iter().map(|m| format!("{}: {}", who(m), m.text)).collect::<Vec<_>>().join("\n\n");
-    let end = phx_base::text::tail(&text, LIMIT);
-    let cut = if end.len() < text.len() { "…" } else { "" };
+    let end = phx_base::text::tail(&text, limit);
+    let cut = if end.len() < text.len() { "(the beginning was left out: memory_read has it)\n…" } else { "" };
     format!(
-        "This conversation started earlier and its session is gone. phx kept it: go on from here, as the same conversation.\n\n<conversation>\n{cut}{end}\n</conversation>"
+        "[{why} What the tools returned is not here: read the files again if you need them.]\n\n<{tag}>\n{cut}{end}\n</{tag}>"
     )
 }
 
@@ -232,11 +252,10 @@ mod tests {
 
     #[test]
     fn only_the_end_of_a_long_one_is_carried() {
-        let text = carried_over(&[
-            said(Role::User, "START"),
-            said(Role::Assistant, &"x".repeat(50_000)),
-            said(Role::User, "END"),
-        ]);
-        assert!(text.contains("User: END") && !text.contains("START") && text.contains("<conversation>\n…"));
+        let long = [said(Role::User, "START"), said(Role::Assistant, &"x".repeat(50_000)), said(Role::User, "END")];
+        let same = carried_over(&long, Carried::Same);
+        assert!(same.contains("User: START") && same.contains("User: END\n</conversation>"));
+        let previous = carried_over(&long, Carried::Previous);
+        assert!(previous.contains("User: END") && !previous.contains("START") && previous.contains("left out"));
     }
 }

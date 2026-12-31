@@ -191,6 +191,8 @@ def run_turn(msg):
     log({"user": text})
     record({"type": "user", "sessionId": sid, **({"uuid": msg["uuid"]} if msg.get("uuid") else {}), "message": {"role": "user", "content": text}})
     out({"type": "system", "subtype": "init", "session_id": sid, "model": "fake", "mcp_servers": [], "slash_commands": [], "agents": ["developer", "Explore"]})
+    # The marks of a conversation phx took along are not of this message.
+    text = re.sub(r"<(previous-conversation|conversation)>.*?</\1>\s*", "", text, flags=re.S)
     if "#team" in text:
         for name, doing in (("reader", "Reading a.txt"), ("tester", "Running tests")):
             task = {"type": "system", "task_id": name, "tool_use_id": "toolu_" + name}

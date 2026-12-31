@@ -241,7 +241,7 @@ enum MapName {
 async fn map(name: MapName) -> Answer<Value> {
     let failed = |e: serde_json::Error| e.to_string();
     match name {
-        MapName::Knowledge => Ok(knowledge_map::read().await?.as_ref().clone()),
+        MapName::Knowledge => knowledge_map::read().await,
         MapName::Memory => blocking(|| serde_json::to_value(memory_map::read())).await?.map_err(failed),
         MapName::Context => blocking(|| serde_json::to_value(&*context_map::read())).await?.map_err(failed),
     }

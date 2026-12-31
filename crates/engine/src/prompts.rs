@@ -3,7 +3,7 @@ use crate::settings::Settings;
 use phx_domain::memory::Memory;
 use phx_domain::state::{Mode, Tab};
 use phx_domain::tickets::TICKETS_PROMPT;
-use phx_domain::{agents::Agent, flows, model, team, work};
+use phx_domain::{agents::Agent, flows, model, rules, team, work};
 use phx_models::{choices, deepseek, free};
 use phx_pages::{architecture, library};
 
@@ -18,17 +18,23 @@ pub struct Scene<'a> {
     pub agent: Option<&'a Agent>,
     /// DeepSeek's helpers are on.
     pub orchestrated: bool,
-    /// The conversation so far, when its session was lost.
-    pub carried: Option<String>,
     pub window: bool,
 }
 
 impl Scene<'_> {
     /// A work project's memory may describe its code, which DeepSeek and the free model must not get.
     pub fn memory(&self) -> bool {
+        self.tab.mode == Mode::Agent && !self.private()
+    }
+
+    fn private(&self) -> bool {
         let model = self.tab.model_name();
-        let outside = model::is_deepseek(model) || model::is_free(model);
-        self.tab.mode == Mode::Agent && !(outside && work::is_work(&self.tab.cwd))
+        (model::is_deepseek(model) || model::is_free(model)) && work::is_work(&self.tab.cwd)
+    }
+
+    /// The same for every model.
+    fn rules(&self) -> Option<String> {
+        rules::prompt(&self.tab.cwd, self.private(), self.memory())
     }
 
     fn remembered(&self) -> Option<String> {
@@ -53,6 +59,7 @@ impl Scene<'_> {
                 self.agent.map_or_else(|| CONCISE.trim_end().into(), |a| format!("{}\n\n{}", UI.trim_end(), a.prompt)),
             ),
             on(self.settings.tickets, TICKETS_PROMPT),
+            self.rules(),
             self.remembered(),
             who,
             on(free, "Subagents are off on this model: do not call Agent or Task. Do the work in this session."),
@@ -61,21 +68,21 @@ impl Scene<'_> {
                 .then(|| team::team_prompt(&team::load(), model::is_deepseek(tab.model_name())))
                 .flatten(),
             on(self.orchestrated && work::is_work(&tab.cwd), choices::WORK_PROMPT),
-            on(library::mcp_server().is_some(), library::PROMPT),
+            on(library::mcp_server().is_some(), &format!("{}\n{}", library::PROMPT, library::LOAD)),
             on(self.window, VIDEO),
             architecture::prompt(&tab.cwd),
             Some(flows::prompt(&flows::load(&tab.cwd))),
-            self.carried.clone(),
         ])
     }
 
     pub fn grok(&self) -> String {
         join([
             self.agent.map(|a| a.prompt.clone()),
+            self.rules(),
             self.remembered(),
             self.window.then(|| VIDEO.trim_end().into()),
+            library::mcp_server().is_some().then(|| library::PROMPT.into()),
             architecture::prompt(&self.tab.cwd),
-            self.carried.clone(),
         ])
     }
 }

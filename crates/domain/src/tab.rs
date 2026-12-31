@@ -536,7 +536,7 @@ impl Tab {
         }
     }
 
-    /// What was said, both sides, without asides and agents. `None` when nothing was sent from here: a conversation that
+    /// What was said, both sides, whichever model answered, without asides. `None` when nothing was sent from here: a conversation that
     /// was only opened is not phx's to copy.
     pub fn conversation(&self) -> Option<Vec<Said>> {
         let blocks = without_asides(&self.blocks);
@@ -545,7 +545,7 @@ impl Tab {
         }
         let said = blocks.iter().filter_map(|b| match &**b {
             Block::User(u) => Some(Said { role: Role::User, text: u.text.clone(), uuid: u.uuid.clone() }),
-            Block::Text(t) if t.agent.is_none() && !t.text.trim().is_empty() => {
+            Block::Text(t) if !t.text.trim().is_empty() => {
                 Some(Said { role: Role::Assistant, text: t.text.trim().into(), uuid: None })
             }
             _ => None,
@@ -720,6 +720,17 @@ pub(crate) mod tests {
         assert_eq!(t.conversation(), None, "only opened");
         send(&mut t, "more", false);
         assert_eq!(t.conversation().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn what_every_model_answered_is_kept() {
+        for model in ["claude-x", "grok", "deepseek-v4-pro"] {
+            let mut t = tab();
+            send(&mut t, "q", false);
+            t.model = Some(model.into());
+            run(&mut t, [delta("k", "the answer")]);
+            assert_eq!(t.conversation().unwrap().last().unwrap().text, "the answer", "{model}");
+        }
     }
 
     #[test]

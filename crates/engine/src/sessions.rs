@@ -8,6 +8,7 @@ use crate::{Engine, Refused, mcp};
 use chrono::Utc;
 use phx_base::{format, format::now_ms, paths, shell};
 use phx_domain::aside::{self, has_asides, with_aside};
+use phx_domain::conversations::Carried;
 use phx_domain::history::{self, Rewind};
 use phx_domain::memory::{Memory, Turn as Remembered};
 use phx_domain::reply::with_reply;
@@ -60,6 +61,15 @@ fn uuid() -> String {
     Uuid::new_v4().to_string()
 }
 
+fn of_grok(session: &str) -> bool {
+    model::agent_of(Some(session), None) == Some(Agent::Grok)
+}
+
+/// Whether the tab's model can resume `session`: its program still has it, and it is not the other program's.
+fn goes_on(tab: &Tab, session: &str) -> bool {
+    of_grok(session) == model::is_grok(tab.model_name()) && history::can_resume(&tab.cwd, session)
+}
+
 impl Engine {
     // ---- starting and stopping
 
@@ -74,17 +84,9 @@ impl Engine {
         let is_grok = model::is_grok(&model);
         let economy = self.economy();
         let orchestrated = model::is_orchestrator(&model) && economy;
-        // A session its program no longer has goes on from phx's copy.
-        let gone = tab.session_id.as_ref().filter(|id| !history::can_resume(&tab.cwd, id));
-        let lost = gone.and_then(|id| conversations::load(&tab.cwd, id));
-        let resume = if lost.is_some() { None } else { tab.session_id.clone() };
-        // Neither can go on with a conversation of the other.
-        let resume = resume.filter(|id| (model::agent_of(Some(id), None) == Some(Agent::Grok)) == is_grok);
-        let mut scene =
-            Scene { tab, settings, agent, orchestrated, carried: None, window: self.place == Place::Window };
-        if scene.memory() || tab.mode == Mode::Chat && !work::is_work(&tab.cwd) {
-            scene.carried = lost.map(|c| conversations::carried_over(&c.messages));
-        }
+        // One it cannot go on with was sent with the message (`carried`).
+        let resume = tab.session_id.clone().filter(|id| goes_on(tab, id));
+        let scene = Scene { tab, settings, agent, orchestrated, window: self.place == Place::Window };
         self.sessions.last_serial += 1;
         let serial = self.sessions.last_serial;
         let (me, id) = (self.me.clone(), tab.id.clone());
@@ -94,14 +96,15 @@ impl Engine {
         };
         let free = model::is_free(&model);
         let session = if is_grok {
-            let memory = scene.memory().then(|| grok_server(&mcp::Server::Memory.config(&tab.cwd)));
+            let memory = scene.memory().then(|| (mcp::Server::Memory.name(), mcp::Server::Memory.config(&tab.cwd)));
+            let books = library::mcp_server().map(|config| ("library", config));
             grok::start(
                 grok::Options {
                     cwd: tab.cwd.clone(),
                     effort: settings.effort.clone(),
                     resume,
                     instructions: scene.grok(),
-                    mcp: memory.into_iter().collect(),
+                    mcp: memory.into_iter().chain(books).map(|(name, config)| grok_server(name, &config)).collect(),
                     model,
                 },
                 emit,
@@ -201,6 +204,32 @@ impl Engine {
     }
 
     // ---- sending
+
+    /// The conversation the session about to start does not have, whichever model it was with.
+    fn carried(&self, i: usize) -> Option<String> {
+        let (tab, model) = (&self.tabs[i], self.tabs[i].model_name());
+        let session = tab.session_id.as_ref();
+        if session.is_some_and(|id| goes_on(tab, id)) || !tab.pending_context.is_empty() && model::is_free(model) {
+            return None;
+        }
+        let was_grok = session.is_some_and(|id| of_grok(id));
+        let outside = model::is_deepseek(model) || model::is_free(model) || model::is_grok(model) && !was_grok;
+        if outside && work::is_work(&tab.cwd) {
+            return None;
+        }
+        match session {
+            Some(id) => {
+                let said = conversations::load(&tab.cwd, id)?;
+                Some(conversations::carried_over(&said.messages, Carried::Same))
+            }
+            // An edited first message, or one after others on screen, is not a conversation that begins.
+            None if tab.mode == Mode::Agent && !tab.blocks.iter().any(|b| matches!(&**b, Block::User(_))) => {
+                let last = conversations::all(Some(&tab.cwd)).into_iter().next()?;
+                Some(conversations::carried_over(&last.messages, Carried::Previous))
+            }
+            None => None,
+        }
+    }
 
     /// What the model gets: the notes, the quote and the text, masked.
     fn content(&mut self, i: usize, body: &str, images: Vec<Image>, notes: &[String]) -> UserContent {
@@ -314,7 +343,10 @@ impl Engine {
         let asked = with_reply(&text, reply.as_ref());
         let body = if aside { with_aside(&asked) } else { asked };
         // The notes belong to the next message of the work: a side question leaves them.
-        let notes = if aside { vec![] } else { self.tabs[i].pending_context.clone() };
+        let mut notes = if aside { vec![] } else { self.tabs[i].pending_context.clone() };
+        if !aside {
+            notes.splice(0..0, self.carried(i));
+        }
         let (ids, pictures) = images.into_iter().map(|p| (p.id, p.image)).unzip();
         let content = self.content(i, &body, pictures, &notes);
         let (uuid, shown) = (uuid(), display.unwrap_or(text));
@@ -746,10 +778,10 @@ impl Engine {
     }
 }
 
-fn grok_server(config: &Value) -> grok::Mcp {
+fn grok_server(name: &str, config: &Value) -> grok::Mcp {
     let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
     grok::Mcp {
-        name: mcp::Server::Memory.name().into(),
+        name: name.into(),
         command: text(&config["command"]),
         args: config["args"].as_array().into_iter().flatten().map(text).collect(),
         env: config["env"].as_object().into_iter().flatten().map(|(k, v)| (k.clone(), text(v))).collect(),

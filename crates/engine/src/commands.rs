@@ -5,6 +5,7 @@ use crate::wire::Ask;
 use crate::{Engine, Refused, plan, saved_conversations};
 use chrono::Local;
 use phx_base::{format, jsonl, paths, shell};
+use phx_domain::rules::{self, Scope};
 use phx_domain::state::{Mode, Picture, Queued};
 use phx_domain::{flows, model, notes, redact, work};
 use phx_models::{deepseek, grok, keys::Key};
@@ -36,6 +37,7 @@ pub(crate) const OWN: &[(&str, &str)] = &[
     ("tickets", "demand tickets: open, finish, cancel · /tickets on|off"),
     ("economy", "prunes old tool outputs on the free model (no cache): /economy on|off"),
     ("flows", "rules and flows for every agent (e.g. when done → tests → commit → push)"),
+    ("rules", "what you taught phx about how to work, for every model · /rules forget <number>"),
     ("notes", "notes: read, write and fix the text"),
     ("model", "switches this tab's model; each tab has its own (e.g. /model sonnet, /model free)"),
     ("deepclaude pro", "DeepClaude Pro in this tab (V4 Pro · pay-per-use API)"),
@@ -80,6 +82,30 @@ const FRONT: [&str; 10] =
 const SHELL_LIMIT: Duration = Duration::from_secs(600);
 
 impl Engine {
+    fn rules(&mut self, arg: &str) {
+        let known = rules::all();
+        if let Some(number) = arg.strip_prefix("forget") {
+            let chosen = number.trim().parse::<usize>().ok().and_then(|n| known.get(n.checked_sub(1)?));
+            return match chosen.map(|r| (rules::forget(&r.id), &r.text)) {
+                None => self.error("which one? /rules lists them with their numbers"),
+                Some((Ok(_), text)) => self.info(format!("forgotten: {text}")),
+                Some((Err(e), _)) => self.error(format!("could not forget it: {e}")),
+            };
+        }
+        if known.is_empty() {
+            return self
+                .info("no rules yet: say how you want the work done (\"always…\", \"never…\") and phx learns it");
+        }
+        let of = |scope: &Scope| match scope {
+            Scope::All => "all projects".to_string(),
+            Scope::Language(name) => name.clone(),
+            Scope::Project(folder) => paths::base_name(folder),
+        };
+        let lines: Vec<String> =
+            known.iter().enumerate().map(|(i, r)| format!("{}. {} · {}", i + 1, r.text, of(&r.scope))).collect();
+        self.info(lines.join("\n"));
+    }
+
     /// Why a command does nothing in this tab. The menu leaves these out, and typing one says why.
     pub(crate) fn no_use(&self, name: &str) -> Option<String> {
         let model = self.tab().model_name();
@@ -299,6 +325,7 @@ impl Engine {
                 Err(e) => self.error(format!("could not open the terms: {e}")),
             },
             "filter" => self.set_redact(switch(self.settings.redact)),
+            "rules" => self.rules(arg),
             "spending" => self.spending(arg),
             "trace" => self.trace(arg),
             "learning" if arg.split_whitespace().next() == Some("mark") => self.mark_learning(arg),

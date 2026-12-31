@@ -3,7 +3,7 @@ use crate::settings::EFFORTS;
 use crate::{Engine, MAX_TABS, Refused, saved_conversations};
 use phx_base::{env, paths, shell};
 use phx_domain::state::{Agent, Block, Mode, Tab};
-use phx_domain::{edits, fences, history, model, tickets};
+use phx_domain::{edits, fences, history, model, tickets, work};
 use phx_models::choices;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -234,8 +234,12 @@ impl Engine {
         }
         let was_grok = model::agent_of(tab.session_id.as_deref(), None) == Some(Agent::Grok);
         if tab.session_id.is_some() && was_grok != model::is_grok(&next) {
-            let (to, from) = if was_grok { ("Claude", "Grok") } else { ("Grok", "Claude") };
-            self.info(format!("{to} cannot continue a {from} conversation: the next message starts a new one, and the history above stays on screen only"));
+            let outside = model::is_grok(&next) || model::is_deepseek(&next) || model::is_free(&next);
+            self.info(if outside && work::is_work(&self.tab().cwd) {
+                "this is a work project (/work): the conversation above is not sent to this model"
+            } else {
+                "the next message takes this conversation along: it goes on from where it stopped"
+            });
         }
         self.stop_session(self.active);
         self.info(format!("model for this tab: {} (applies from the next message)", choices::label(&next)));

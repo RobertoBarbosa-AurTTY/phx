@@ -1,7 +1,7 @@
-//! The engine from end to end, as a front-end uses it, against a stand-in for `claude`.
+//! The engine from end to end, as a front-end uses it, against stand-ins for `claude` and `grok`.
 //!
 //! Each test runs again in a process of its own whose home is a temporary folder: nothing here can touch the user's files,
-//! nor reach a real model (the only `claude` in its PATH is the stand-in).
+//! nor reach a real model (the only ones in its PATH are the stand-ins).
 #![allow(clippy::unwrap_used, reason = "a test stops at the first thing that is wrong")]
 use phx_engine::settings::Place;
 use phx_engine::wire::{Ask, Patch};
@@ -23,8 +23,10 @@ fn sandboxed<F: Future<Output = ()>>(name: &str, test: impl FnOnce(PathBuf) -> F
     let (bin, work) = (home.join("bin"), home.join("work"));
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::create_dir_all(&work).unwrap();
-    std::os::unix::fs::symlink(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake_claude.py"), bin.join("claude"))
-        .unwrap();
+    for name in ["claude", "grok"] {
+        let fake = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fake_{name}.py"));
+        std::os::unix::fs::symlink(fake, bin.join(name)).unwrap();
+    }
     let out = std::process::Command::new(std::env::current_exe().unwrap())
         .args([name, "--exact", "--nocapture"])
         .env_clear()
@@ -508,5 +510,89 @@ fn a_new_file_is_a_new_agent_from_the_next_message() {
         let team = serde_json::to_value(s.phx.agent_events().await.team).unwrap();
         let of = |id: &str| team.as_array().unwrap().iter().find(|r| r["id"] == id).unwrap().clone();
         assert_eq!((&of("writer")["name"], &of("second-one")["standing"]), (&json!("Writer"), &json!("off")));
+    });
+}
+
+fn to_grok(home: &Path) -> Vec<String> {
+    log(home).iter().filter_map(|l| l["grok_user"].as_str().map(Into::into)).collect()
+}
+
+fn teach(home: &Path, name: &str, scope: &str, text: &str) {
+    let folder = home.join(".local/share/phoenix-a/rules");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(format!("{name}.md")), format!("---\nscope: {scope}\n---\n\n{text}\n")).unwrap();
+}
+
+#[test]
+fn every_model_goes_on_from_where_the_other_stopped() {
+    sandboxed("every_model_goes_on_from_where_the_other_stopped", |home| async move {
+        teach(&home, "pull", "all", "PULL FIRST");
+        let work = home.join("work");
+        let mut s = Screen::open(Place::Window, &work);
+        s.say("the blue door").await;
+        s.until("Claude", |s| s.said("user", "the blue door") && !s.busy()).await;
+        assert_eq!(users(&home), ["the blue door"], "the first conversation of a folder has nothing before it");
+
+        // Claude to Grok: the conversation and the rules go along, once.
+        s.say("/model grok").await;
+        s.until("the model", |s| s.now["tab"]["model"] == "grok").await;
+        for text in ["the red window", "the green roof"] {
+            s.say(text).await;
+            s.until(text, |s| s.said("user", text) && !s.busy()).await;
+        }
+        assert!(s.said("text", "grok answers"), "{:?}", s.blocks);
+        let told = to_grok(&home);
+        assert!(told[0].contains("User: the blue door") && told[0].contains("PULL FIRST"), "{}", told[0]);
+        assert_eq!(told[1], "the green roof");
+
+        // And back: Claude gets what was said with Grok, in its own message, so it stays when phx is opened again.
+        s.say("/model sonnet").await;
+        s.until("the model", |s| s.now["tab"]["model"] == "sonnet").await;
+        s.say("the last step").await;
+        s.until("Claude again", |s| s.said("user", "the last step") && !s.busy()).await;
+        let last = users(&home).pop().unwrap();
+        for said in ["User: the blue door", "User: the green roof", "Assistant: grok answers", "the last step"] {
+            assert!(last.contains(said), "{said}: {last}");
+        }
+        let argv = log(&home).iter().rfind(|l| l["argv"].is_array()).unwrap()["argv"].to_string();
+        assert!(argv.contains("PULL FIRST") && !argv.contains("the green roof\\n\\nAssistant"), "{argv}");
+        assert!(!s.said("user", "goes on from here") && !s.said("user", "go on from here"));
+        s.phx.close().await;
+    });
+}
+
+#[test]
+fn a_new_conversation_knows_the_one_before() {
+    sandboxed("a_new_conversation_knows_the_one_before", |home| async move {
+        let mut s = Screen::open(Place::Window, &home.join("work"));
+        s.say("the blue door").await;
+        s.until("the answer", |s| s.said("user", "the blue door") && !s.busy()).await;
+        s.say("/clear").await;
+        s.until("an empty one", |s| !s.said("user", "the blue door")).await;
+        s.say("/model grok").await;
+        s.until("the model", |s| s.now["tab"]["model"] == "grok").await;
+        s.say("go on").await;
+        s.until("Grok", |s| s.said("user", "go on") && !s.busy()).await;
+        let told = to_grok(&home).pop().unwrap();
+        assert!(told.contains("<previous-conversation>") && told.contains("User: the blue door"), "{told}");
+        s.phx.close().await;
+    });
+}
+
+#[test]
+fn a_work_project_is_not_told_to_another_company() {
+    sandboxed("a_work_project_is_not_told_to_another_company", |home| async move {
+        teach(&home, "pull", "all", "PULL FIRST");
+        let mut s = Screen::open(Place::Window, &home.join("work"));
+        s.say("/work on").await;
+        s.say("the blue door").await;
+        s.until("the answer", |s| s.said("user", "the blue door") && !s.busy()).await;
+        s.say("/model grok").await;
+        s.until("it says so", |s| s.said("notice", "is not sent to this model")).await;
+        s.say("go on").await;
+        s.until("Grok", |s| s.said("user", "go on") && !s.busy()).await;
+        let told = to_grok(&home).pop().unwrap();
+        assert!(!told.contains("<conversation>") && told.contains("PULL FIRST"), "{told}");
+        s.phx.close().await;
     });
 }

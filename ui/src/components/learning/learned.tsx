@@ -21,7 +21,7 @@ function when(changed: number) {
 }
 
 type Mode = "read" | "edit" | "delete";
-interface Sheet {
+export interface NoteSheet {
   mode: Mode;
   path: string;
   title: string;
@@ -36,7 +36,7 @@ export function Learned({ version, onChange }: { version: number; onChange: () =
   const [data, setData] = useState<MemoryMapData>();
   const [filter, setFilter] = useState<Filter>("learned");
   const [picked, setPicked] = useState<string>();
-  const [sheet, setSheet] = useState<Sheet>();
+  const [sheet, setSheet] = useState<NoteSheet>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
 
@@ -139,7 +139,7 @@ export function Learned({ version, onChange }: { version: number; onChange: () =
   );
 }
 
-function NoteDialog({ sheet, busy, error, onText, onApply, onClose }: { sheet: Sheet; busy: boolean; error?: string; onText: (t: string) => void; onApply: () => void; onClose: () => void }) {
+export function NoteDialog({ sheet, busy, error, onText, onApply, onClose }: { sheet: NoteSheet; busy: boolean; error?: string; onText: (t: string) => void; onApply: () => void; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (!dialog.current?.open) dialog.current?.showModal();
@@ -151,7 +151,7 @@ function NoteDialog({ sheet, busy, error, onText, onApply, onClose }: { sheet: S
           {sheet.mode === "delete" ? `Apagar "${sheet.title}"?` : sheet.title}
         </h2>
         <p className="mt-1 text-xs break-all text-dim">{sheet.path}</p>
-        {sheet.mode === "delete" && <p className="mt-3">O arquivo vai para a lixeira e sai do índice. O Claude deixa de saber isso nas próximas conversas.</p>}
+        {sheet.mode === "delete" && <p className="mt-3">O arquivo vai para a lixeira, e as próximas conversas deixam de saber isso.</p>}
         {sheet.mode === "edit" ? (
           <div className="mt-3 h-[50vh] overflow-hidden rounded border border-line text-xs focus-within:border-accent">
             <CodeEditor label="Texto da memória" value={sheet.text} readOnly={busy} onChange={onText} onSave={onApply} />

@@ -26,6 +26,9 @@ export interface Subject extends MapNode {
   /** Test questions about these pages, and how many the search got right. */
   tested: number;
   right: number;
+  /** Only on the user's rules, which are in the same map: where it holds, and its file. */
+  scope?: string;
+  path?: string;
 }
 /** `tree` is the table of contents; `same` joins texts with the same meaning, with the words both share. */
 export type Graph = MapData<Subject>;

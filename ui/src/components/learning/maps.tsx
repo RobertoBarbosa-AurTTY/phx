@@ -4,6 +4,7 @@ import type { ContextMapData, ContextNode, Graph, MemoryMapData, MemoryNode, Sub
 import { LEVEL_COLOR, LEVEL_LABEL, type Level, levelOf } from "@/lib/learning";
 import { ContextDetails, MEMORY_TYPE, MemoryDetails, SubjectDetails, tokens } from "./details";
 import { GraphMap } from "./graph-map";
+import { RuleDetails } from "./rule-details";
 
 /** One per root, in fixed order; each root also has its name written on it. */
 const COLORS = ["#338ced", "#e76624", "#00a888", "#9887ef", "#d28e05", "#e24d8b", "#0aac23"];
@@ -20,6 +21,9 @@ const KIND_COLOR: Record<string, string> = {
   "Avisos do sistema": "#0aac23",
 };
 const DIM = "var(--color-dim)";
+/** The user's rules, among the books. */
+const RULE = "var(--color-white)";
+const isRule = (n: Subject) => n.scope !== undefined;
 
 interface Data {
   knowledge: Graph;
@@ -33,7 +37,7 @@ const SAVED = "phx.learning.map";
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const memoryColor = (n: MemoryNode) => (n.depth ? (MEMORY_TYPE[n.type ?? ""]?.color ?? DIM) : "var(--color-accent)");
 
-/** The three maps in the same place: what the books hold, what Claude and phx remember and what is in the context now. */
+/** The three maps in the same place: what is known (the user's rules and the books), what Claude and phx remember and what is in the context now. */
 export function Maps({ version }: { version: number }) {
   const [name, setName] = useState<Name>();
   const [data, setData] = useState<Partial<Data>>({});
@@ -68,9 +72,9 @@ export function Maps({ version }: { version: number }) {
   }, [name, load, version]);
 
   const { knowledge, memory, context } = data;
-  const books = useMemo(() => knowledge?.nodes.flatMap((n, i) => (n.depth ? [] : [i])) ?? [], [knowledge]);
+  const books = useMemo(() => knowledge?.nodes.flatMap((n, i) => (n.depth || isRule(n) ? [] : [i])) ?? [], [knowledge]);
   const subjectColor = useCallback(
-    (n: Subject) => (byTest ? LEVEL_COLOR[levelOf(n.tested ? n.right / n.tested : undefined)] : (COLORS[books.indexOf(n.book)] ?? DIM)),
+    (n: Subject) => (isRule(n) ? RULE : byTest ? LEVEL_COLOR[levelOf(n.tested ? n.right / n.tested : undefined)] : (COLORS[books.indexOf(n.book)] ?? DIM)),
     [books, byTest],
   );
   const contextColor = useCallback((n: ContextNode) => KIND_COLOR[context?.nodes[n.book]?.title ?? ""] ?? DIM, [context]);
@@ -131,6 +135,8 @@ export function Maps({ version }: { version: number }) {
       />
     );
   }
+  const rules = knowledge?.nodes.filter((n) => isRule(n) && n.depth).length ?? 0;
+  const subjects = knowledge?.nodes.filter((n) => !isRule(n)).length ?? 0;
   const across = knowledge?.same.filter(([a, b]) => knowledge.nodes[a]!.book !== knowledge.nodes[b]!.book).length ?? 0;
   return (
     <GraphMap
@@ -138,15 +144,22 @@ export function Maps({ version }: { version: number }) {
       {...common}
       data={knowledge}
       noun="assunto"
-      note={knowledge ? `${knowledge.nodes.length} assuntos · ${across} ligações entre livros` : "os assuntos dos livros e o que os une"}
-      empty="Nenhum livro indexado."
+      note={knowledge ? `${plural(rules, "regra", "regras")} · ${plural(subjects, "assunto", "assuntos")} dos livros · ${across} ligações entre livros` : "como você quer o trabalho e o que está nos livros"}
+      empty="Nenhuma regra ainda, nem livro indexado. Diga numa conversa como você quer o trabalho (“sempre…”, “nunca…”) e ele aprende."
       colorOf={subjectColor}
-      legend={
-        byTest
+      legend={[
+        ...(rules ? [{ color: RULE, text: "suas regras" }] : []),
+        ...(byTest
           ? (["good", "mid", "bad", "none"] as Level[]).map((l) => ({ color: LEVEL_COLOR[l], text: l === "none" ? LEVEL_LABEL[l] : `a busca acha ${LEVEL_LABEL[l]}` }))
-          : books.map((b, i) => ({ color: COLORS[i] ?? DIM, text: knowledge!.nodes[b]!.title }))
+          : books.map((b, i) => ({ color: COLORS[i] ?? DIM, text: knowledge!.nodes[b]!.title }))),
+      ]}
+      details={(id, onOpen) =>
+        isRule(knowledge!.nodes[id]!) ? (
+          <RuleDetails key={id} data={knowledge!} id={id} onOpen={onOpen} onChange={() => void load("knowledge")} />
+        ) : (
+          <SubjectDetails data={knowledge!} id={id} colorOf={subjectColor} onOpen={onOpen} />
+        )
       }
-      details={(id, onOpen) => <SubjectDetails data={knowledge!} id={id} colorOf={subjectColor} onOpen={onOpen} />}
       tools={
         <div role="group" aria-label="Cor dos pontos" className="flex rounded border border-line p-0.5">
           {(["livro", "teste"] as const).map((c) => (

@@ -3,7 +3,7 @@
 use crate::graph::Map;
 use crate::{Problem, because};
 use phx_base::{files, frontmatter, paths, shell, text::fold};
-use phx_domain::memory;
+use phx_domain::{memory, rules};
 use regex::Regex;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -306,8 +306,13 @@ pub struct NoteFile {
 
 /// The file behind a path of the map: nothing else can be reached.
 fn find(path: &str) -> Result<PathBuf, Problem> {
-    let shown = read().nodes.into_iter().any(|n| n.depth == 1 && n.path == path);
-    if shown { Ok(paths::expand_home(path)) } else { Err(GONE.into()) }
+    let file = paths::expand_home(path);
+    let shown = is_rule(&file) || read().nodes.into_iter().any(|n| n.depth == 1 && n.path == path);
+    if shown { Ok(file) } else { Err(GONE.into()) }
+}
+
+fn is_rule(file: &Path) -> bool {
+    rules::all().iter().any(|r| r.file == file)
 }
 
 /// Claude's own, and the folder it is in.
@@ -325,7 +330,7 @@ pub fn open(path: &str) -> Result<NoteFile, Problem> {
 /// `opened`: when the file had changed as the user read it.
 pub fn save(path: &str, text: &str, opened: f64) -> Result<(), Problem> {
     let file = find(path)?;
-    if of_claude(&file).is_none() {
+    if of_claude(&file).is_none() && !is_rule(&file) {
         return Err("Essa o phx escreve sozinho: não dá para corrigir.".into());
     }
     if text.trim().is_empty() || text.len() > MAX_NOTE {
@@ -342,6 +347,9 @@ pub fn save(path: &str, text: &str, opened: f64) -> Result<(), Problem> {
 pub async fn trash(path: &str) -> Result<(), Problem> {
     let failed = "Não consegui apagar a memória.";
     let file = find(path)?;
+    if is_rule(&file) {
+        return if shell::trash(std::slice::from_ref(&file)).await { Ok(()) } else { Err(failed.into()) };
+    }
     let Some(folder) = of_claude(&file) else { return Err("Essa o phx escreve sozinho: não dá para apagar.".into()) };
     if !shell::trash(std::slice::from_ref(&file)).await {
         return Err(failed.into());

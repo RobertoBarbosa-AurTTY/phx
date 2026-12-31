@@ -12,7 +12,7 @@ interface DetailsProps<N extends MapNode> {
 const LINK = "block w-full rounded px-2 py-1.5 text-left hover:bg-selected";
 export const tokens = (n: number) => (n < 1000 ? String(n) : `${(n / 1000).toLocaleString("pt-BR", { maximumFractionDigits: n < 10_000 ? 1 : 0 })} mil`);
 
-function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   return (
     <aside aria-label={title} className="absolute inset-x-0 bottom-0 max-h-[60%] overflow-y-auto rounded-box border border-line bg-raised p-3 text-xs shadow-xl shadow-black/50 sm:inset-y-0 sm:right-0 sm:left-auto sm:max-h-none sm:w-[19rem]">
       <div className="flex items-start gap-2">
