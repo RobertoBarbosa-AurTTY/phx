@@ -21,7 +21,6 @@ todo = "deny"
 phx-base = { path = "crates/base" }
 phx-domain = { path = "crates/domain" }
 phx-models = { path = "crates/models" }
-phx-security = { path = "crates/security" }
 phx-engine = { path = "crates/engine" }
 phx-pages = { path = "crates/pages" }
 phx-usage = { path = "crates/usage" }

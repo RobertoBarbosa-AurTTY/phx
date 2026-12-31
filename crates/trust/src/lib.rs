@@ -2,11 +2,9 @@
 //! never by what the agent that wrote it says. What did not run is "not verified", and never counts as passed.
 mod changes;
 mod commands;
-mod security;
 
 pub use changes::{Change, What};
 pub use commands::{Plan, Planned};
-pub use phx_security::Severity;
 
 use changes::Changes;
 use phx_base::{format, jsonl, paths, text};
@@ -33,7 +31,6 @@ pub enum StageId {
     Changes,
     Types,
     Tests,
-    Security,
 }
 
 /// From the best to the worst.
@@ -66,18 +63,16 @@ impl Stage {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Certainty {
-    /// A tool or a test showed it.
-    Confirmed,
-    /// A pattern that is often a flaw.
-    Possible,
+pub enum Severity {
+    High,
+    Medium,
+    Low,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Finding {
     pub stage: StageId,
     pub severity: Severity,
-    pub certainty: Certainty,
     pub blocks: bool,
     pub title: String,
     pub file: Option<String>,
@@ -90,7 +85,6 @@ pub struct Finding {
 pub enum Verdict {
     Approved,
     ApprovedWithWarnings,
-    NeedsReview,
     Incomplete,
     Rejected,
 }
@@ -140,8 +134,19 @@ pub fn applies(cwd: &Path) -> bool {
     cwd != paths::home() && cwd.ancestors().any(|d| d.join(".git").exists())
 }
 
+/// The home folder may be a repository of settings, and what runs there is not of a project.
+fn confine(cwd: &Path) -> Result<(), String> {
+    let real = cwd.canonicalize().map_err(|_| format!("Not a folder: {}", cwd.display()))?;
+    // Both sides resolved: on Windows a canonical path starts with `\\?\`, and the plain home never matched it.
+    let home = paths::home();
+    if real.parent().is_none() || real == home.canonicalize().unwrap_or(home) {
+        return Err("This is not the folder of a project: open one inside it.".into());
+    }
+    Ok(())
+}
+
 pub async fn now(cwd: &Path) -> Result<Now, String> {
-    phx_security::audit::confine(cwd)?;
+    confine(cwd)?;
     let changes = changes::read(cwd).await?;
     let plan = planned(cwd, &changes).await?;
     Ok(Now { plan, files: changes.files, mark: changes.mark })
@@ -177,7 +182,7 @@ async fn check_only(
     stop: watch::Receiver<bool>,
     mut tell: impl FnMut(&Stage),
 ) -> Result<Check, String> {
-    phx_security::audit::confine(cwd)?;
+    confine(cwd)?;
     let (at, started) = (format::now_ms(), Instant::now());
     let changes = changes::read(cwd).await?;
     if changes.files.is_empty() {
@@ -194,16 +199,10 @@ async fn check_only(
     keep(look(cwd, &changes, started).await);
     keep(run(cwd, &plan, StageId::Types, &stop).await);
     keep(run(cwd, &plan, StageId::Tests, &stop).await);
-    if !*stop.borrow() {
-        tokio::select! {
-            done = security::check(cwd, &changes) => keep(done),
-            () = told(stop.clone()) => {}
-        }
-    }
     if *stop.borrow() {
         return Err("Stopped. Nothing was kept.".into());
     }
-    let (mut verdict, mut reasons) = judge(&stages, &findings);
+    let (mut verdict, mut reasons) = judge(&stages);
     if changes::read(cwd).await.is_ok_and(|c| c.mark != changes.mark) {
         verdict = Verdict::Incomplete;
         reasons.insert(0, "The files changed while they were checked: check again when nobody is editing them.".into());
@@ -247,11 +246,9 @@ async fn look(cwd: &Path, changes: &Changes, started: Instant) -> (Stage, Vec<Fi
     static SILENT: LazyLock<Regex> = LazyLock::new(|| re(r"@ts-(?:ignore|nocheck|expect-error)\b|\bas any\b"));
     let mut found = vec![];
     let mut add = |severity, title: &str, file: &str, line: Option<u32>, evidence: String| {
-        let (stage, certainty) = (StageId::Changes, Certainty::Confirmed);
         found.push(Finding {
-            stage,
+            stage: StageId::Changes,
             severity,
-            certainty,
             blocks: false,
             title: title.into(),
             file: Some(file.into()),
@@ -398,7 +395,6 @@ fn types(cwd: &Path, command: &Planned, code: i32, lines: &[&str]) -> (State, St
         Finding {
             stage: StageId::Types,
             severity: Severity::High,
-            certainty: Certainty::Confirmed,
             blocks: true,
             title: e.message.clone(),
             file: Some(inside.unwrap_or(own)),
@@ -423,7 +419,6 @@ fn tests(command: &Planned, code: i32, lines: &[&str]) -> (State, String, Vec<Fi
             let finding = Finding {
                 stage: StageId::Tests,
                 severity: Severity::High,
-                certainty: Certainty::Confirmed,
                 blocks: true,
                 title: format!("The tests fail: {}", command.shown()),
                 file: None,
@@ -439,7 +434,7 @@ fn tests(command: &Planned, code: i32, lines: &[&str]) -> (State, String, Vec<Fi
     }
 }
 
-fn judge(stages: &[Stage], findings: &[Finding]) -> (Verdict, Vec<String>) {
+fn judge(stages: &[Stage]) -> (Verdict, Vec<String>) {
     let name = |id: StageId| format!("{id:?}");
     let of = |state: State| {
         stages
@@ -449,11 +444,8 @@ fn judge(stages: &[Stage], findings: &[Finding]) -> (Verdict, Vec<String>) {
             .collect::<Vec<_>>()
     };
     let (failed, missing, warned) = (of(State::Failed), of(State::NotVerified), of(State::Warnings));
-    let open = findings.iter().any(|f| f.blocks && f.certainty == Certainty::Possible);
     let verdict = if !failed.is_empty() {
         Verdict::Rejected
-    } else if open {
-        Verdict::NeedsReview
     } else if !missing.is_empty() {
         Verdict::Incomplete
     } else if !warned.is_empty() {
@@ -503,7 +495,6 @@ pub fn report(check: &Check) -> String {
     let word = match check.verdict {
         Verdict::Approved => "APPROVED",
         Verdict::ApprovedWithWarnings => "APPROVED WITH WARNINGS",
-        Verdict::NeedsReview => "NEEDS THE USER: a possible serious flaw, which only a person can confirm or dismiss",
         Verdict::Incomplete => "INCOMPLETE: not everything could be verified",
         Verdict::Rejected => "REJECTED",
     };
@@ -525,7 +516,7 @@ pub fn report(check: &Check) -> String {
             .file
             .as_ref()
             .map_or(String::new(), |p| format!(" · {p}{}", f.line.map_or(String::new(), |l| format!(":{l}"))));
-        out.push(format!("\n{}. {:?}, {:?}: {}{place}", i + 1, f.severity, f.certainty, f.title));
+        out.push(format!("\n{}. {:?}: {}{place}", i + 1, f.severity, f.title));
         if !f.evidence.is_empty() {
             out.push(f.evidence.lines().map(|l| format!("   {l}")).collect::<Vec<_>>().join("\n"));
         }
@@ -568,7 +559,7 @@ mod tests {
         let (state, seen, found) = tests(&command("npm test"), 1, &lines);
         assert_eq!((state, seen.as_str()), (State::Failed, "4 passed, 1 failed, 0 skipped"));
         let stage = Stage { state, seen, ..Stage::new(StageId::Tests) };
-        let (verdict, reasons) = judge(&[stage], &found);
+        let (verdict, reasons) = judge(&[stage]);
         assert_eq!(verdict, Verdict::Rejected);
         assert!(reasons[0].contains("1 failed") && found[0].evidence.contains("refunds once"));
     }
@@ -585,30 +576,23 @@ mod tests {
     }
 
     #[test]
+    fn only_the_folder_of_a_project_is_checked() {
+        assert!(confine(&paths::home()).is_err() && confine(Path::new("/")).is_err());
+        assert!(confine(Path::new("/no/such/folder")).is_err());
+        assert!(confine(tempfile::tempdir().unwrap().path()).is_ok());
+    }
+
+    #[test]
     fn a_verdict_is_as_good_as_its_worst_stage() {
         let verdict = |states: &[State]| {
             let all: Vec<Stage> = states.iter().map(|s| Stage { state: *s, ..Stage::new(StageId::Types) }).collect();
-            judge(&all, &[]).0
+            judge(&all).0
         };
         use State::*;
         assert_eq!(verdict(&[Verified, NotApplicable]), Verdict::Approved);
         assert_eq!(verdict(&[Verified, Warnings]), Verdict::ApprovedWithWarnings);
         assert_eq!(verdict(&[Verified, Warnings, NotVerified]), Verdict::Incomplete);
         assert_eq!(verdict(&[NotVerified, Failed]), Verdict::Rejected);
-        let possible = Finding {
-            stage: StageId::Security,
-            severity: Severity::High,
-            certainty: Certainty::Possible,
-            blocks: true,
-            title: String::new(),
-            file: None,
-            line: None,
-            evidence: String::new(),
-        };
-        assert_eq!(
-            judge(&[Stage { state: Warnings, ..Stage::new(StageId::Security) }], &[possible]).0,
-            Verdict::NeedsReview
-        );
     }
 
     #[test]
@@ -656,7 +640,7 @@ mod tests {
         let dir = project("echo '# pass 2'; echo '# fail 1'; exit 1");
         let mut told = vec![];
         let check = check_only(dir.path(), asked(), stop.clone(), |s| told.push(s.id)).await.unwrap();
-        assert_eq!(told, [StageId::Changes, StageId::Types, StageId::Tests, StageId::Security]);
+        assert_eq!(told, [StageId::Changes, StageId::Types, StageId::Tests]);
         assert_eq!(check.verdict, Verdict::Rejected, "{:?}", check.stages);
         assert_eq!(check.said, "Done, all tests pass.");
         assert!(report(&check).starts_with("CodeTrust: REJECTED"));

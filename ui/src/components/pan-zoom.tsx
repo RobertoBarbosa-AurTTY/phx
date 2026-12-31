@@ -1,5 +1,5 @@
 import { type PointerEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Icon } from "../icons";
+import { Icon } from "./icons";
 
 const MIN = 0.25;
 const MAX = 2;

@@ -1,10 +1,10 @@
 /** The checks of what changed (`crates/trust`), and what the page derives from them. The verdict is never made here. */
 import type { Block } from "./engine";
 
-export const STAGES = ["changes", "types", "tests", "security"] as const;
+export const STAGES = ["changes", "types", "tests"] as const;
 export type StageId = (typeof STAGES)[number];
 export type StageState = "not_applicable" | "verified" | "warnings" | "not_verified" | "failed";
-export type Verdict = "approved" | "approved_with_warnings" | "needs_review" | "incomplete" | "rejected";
+export type Verdict = "approved" | "approved_with_warnings" | "incomplete" | "rejected";
 
 export interface Stage {
   id: StageId;
@@ -15,8 +15,7 @@ export interface Stage {
 }
 export interface Finding {
   stage: StageId;
-  severity: "critical" | "high" | "medium" | "low" | "info";
-  certainty: "confirmed" | "possible";
+  severity: "high" | "medium" | "low";
   blocks: boolean;
   title: string;
   file: string | null;
@@ -83,7 +82,7 @@ export function compare(check: Check, before: Check) {
 export function totals(checks: Check[]) {
   const of = (v: Verdict) => checks.filter((c) => c.verdict === v).length;
   const stages = checks.flatMap((c) => c.stages).filter((s) => s.state !== "not_applicable");
-  return { approved: of("approved"), warnings: of("approved_with_warnings"), review: of("needs_review"), incomplete: of("incomplete"), rejected: of("rejected"), ran: stages.filter((s) => s.state !== "not_verified").length, stages: stages.length };
+  return { approved: of("approved"), warnings: of("approved_with_warnings"), incomplete: of("incomplete"), rejected: of("rejected"), ran: stages.filter((s) => s.state !== "not_verified").length, stages: stages.length };
 }
 
 /** The last thing asked for in the conversation, and the last thing it answered. */
@@ -96,6 +95,6 @@ export function claims(blocks: Block[]) {
 }
 
 /** What is written in the chat box to have it corrected. The user sends it. */
-export const correction = (check: Check) => `Correct what this check of your changes confirmed, without weakening any test or setting. For what is only possible, tell me whether it is real. Then check it again.\n\n${check.report}`;
+export const correction = (check: Check) => `Correct what this check of your changes confirmed, without weakening any test or setting. Then check it again.\n\n${check.report}`;
 
 export const place = (f: Finding) => (f.file ? `${f.file}${f.line ? `:${f.line}` : ""}` : "–");

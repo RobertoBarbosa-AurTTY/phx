@@ -4,7 +4,6 @@ export const PAGES = [
   { href: "/memory", name: "memory" },
   { href: "/architecture", name: "architecture" },
   { href: "/studio", name: "studio" },
-  { href: "/security", name: "security" },
   { href: "/codegraph", name: "codegraph" },
   { href: "/agentops", name: "agentops" },
   { href: "/codetrust", name: "codetrust" },

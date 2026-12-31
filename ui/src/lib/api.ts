@@ -7,13 +7,10 @@ import type { Job, Staged } from "./books";
 import type { Impact, Index } from "./codegraph";
 import type { Check, Now, Stage } from "./codetrust";
 import type { Conversation } from "./conversations";
-import type { AttackEvent, Exchange } from "./attack";
-import type { AuditEvent } from "./audit";
 import type { Ask, Patch } from "./engine";
 import type { ContextMapData, Graph, MemoryMapData } from "./graph";
 import type { DayHistory } from "./history";
 import type { Book, Heading, Passage, SearchMode } from "./library";
-import type { Place } from "./security-map";
 import type { Usage } from "./usage";
 
 /** What went wrong, as the page shows it. Commands fail with the sentence itself. */
@@ -94,7 +91,7 @@ export const codeSource = (cwd: string, file: string) => invoke<string>("code_so
 /** What a check would run now. Nothing runs. */
 export const trustNow = (cwd: string) => invoke<Now>("trust_now", { cwd });
 export const trustHistory = () => invoke<Check[]>("trust_history");
-/** Runs the types, the tests and the security tools, telling each stage as it ends. Resolves to the id of the check. */
+/** Runs the types and the tests, telling each stage as it ends. Resolves to the id of the check. */
 export function trustCheck(cwd: string, request: string, said: string, onStage: (stage: Stage) => void) {
   const events = new Channel<Stage>();
   events.onmessage = onStage;
@@ -105,38 +102,3 @@ export const trustStop = () => invoke<void>("trust_stop");
 // ---- voice
 type VoiceAsk = { op: "warm" } | { op: "stt"; audio: string } | { op: "tts"; text: string };
 export const voice = <T>(what: VoiceAsk) => invoke<T>("voice", { ask: what });
-
-// ---- security (layer 1 audit)
-/** Streams the read-only audit of a folder, event by event, until it resolves. */
-export function audit(folder: string, onEvent: (event: AuditEvent) => void) {
-  const events = new Channel<AuditEvent>();
-  events.onmessage = onEvent;
-  return invoke<void>("audit", { folder, events });
-}
-
-/** Where the code declares each route that was attacked. A route that is not found is left out. */
-export const locate = (folder: string, paths: string[]) => invoke<Place[]>("locate", { folder, paths });
-
-export interface AttackArgs {
-  url: string;
-  authorized: boolean;
-  destructive: boolean;
-  identities: { name: string; header: string }[];
-}
-/** Streams the live attack of a running target, event by event, until it resolves. */
-export function attack(args: AttackArgs, onEvent: (event: AttackEvent) => void) {
-  const events = new Channel<AttackEvent>();
-  events.onmessage = onEvent;
-  return invoke<void>("attack", { ...args, events });
-}
-
-export interface RepeatArgs {
-  base: string;
-  authorized: boolean;
-  request: string;
-  /** Index of the identity to send as, or null for nobody. */
-  sendAs: number | null;
-  identities: { name: string; header: string }[];
-}
-/** Sends ONE request from the workbench and returns its answer. Scope-locked; the account header is masked. */
-export const repeat = (args: RepeatArgs) => invoke<Exchange>("repeat", { ...args } as Record<string, unknown>);

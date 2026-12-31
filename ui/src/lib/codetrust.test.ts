@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { type Check, claims, compare, correction, type Finding, place, previous, type StageState, totals } from "./codetrust";
 
-const finding = (title: string, stage: Finding["stage"] = "types", line = 1): Finding => ({ stage, severity: "high", certainty: "confirmed", blocks: true, title, file: "a.ts", line, evidence: "" });
+const finding = (title: string, stage: Finding["stage"] = "types", line = 1): Finding => ({ stage, severity: "high", blocks: true, title, file: "a.ts", line, evidence: "" });
 const check = (number: number, findings: Finding[], types: StageState = "failed", cwd = "/a"): Check => ({
   number, id: `${cwd}${number}`, at: number, ms: 1, cwd, by: "you", request: "", said: "", files: [], findings, verdict: "rejected", reasons: [], mark: "", report: "CodeTrust: REJECTED",
   stages: [{ id: "types", state: types, seen: "", how: "", ms: 1 }, { id: "tests", state: "not_applicable", seen: "", how: "", ms: 0 }],
@@ -17,7 +17,7 @@ test("what was not looked at again is not resolved", () => {
   expect([resolved.length, unknown.length]).toEqual([0, 1]);
   // The stage ran, but without the tool that had found it.
   const by = (c: Check, how: string): Check => ({ ...c, stages: [{ ...c.stages[0]!, how }] });
-  expect(compare(by(check(2, [], "warnings"), "gitleaks"), by(check(1, [finding("a")]), "gitleaks, semgrep"))).toMatchObject({ resolved: [], unknown: [{ title: "a" }] });
+  expect(compare(by(check(2, [], "warnings"), "npm test"), by(check(1, [finding("a")]), "npm test, cargo test"))).toMatchObject({ resolved: [], unknown: [{ title: "a" }] });
 });
 
 test("the check before is of the same folder", () => {

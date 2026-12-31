@@ -13,7 +13,6 @@ const STATE: Record<StageState | "running", Look> = {
 const VERDICT: Record<Verdict, Look> = {
   approved: ["done", "text-green", "approved"],
   approved_with_warnings: ["warning", "text-yellow", "approved with warnings"],
-  needs_review: ["warning", "text-yellow", "needs your review"],
   incomplete: ["minus", "text-yellow", "incomplete"],
   rejected: ["close", "text-red", "rejected"],
 };
@@ -28,7 +27,7 @@ const Shown = ({ look: [icon, color, word] }: { look: Look }) => (
 export const StageMark = ({ state }: { state: StageState | "running" }) => <Shown look={STATE[state]} />;
 export const VerdictMark = ({ verdict }: { verdict: Verdict }) => <Shown look={VERDICT[verdict]} />;
 
-const SEVERITY: Record<Finding["severity"], string> = { critical: "text-red", high: "text-red", medium: "text-yellow", low: "text-dim", info: "text-dim" };
+const SEVERITY: Record<Finding["severity"], string> = { high: "text-red", medium: "text-yellow", low: "text-dim" };
 export const Severity = ({ of }: { of: Finding["severity"] }) => <span className={SEVERITY[of]}>{of}</span>;
 
 export const took = (ms: number) => (ms < 1000 ? `${(ms / 1000).toFixed(1)}s` : ms < 60_000 ? `${Math.round(ms / 1000)}s` : `${Math.floor(ms / 60_000)}m ${String(Math.round((ms % 60_000) / 1000)).padStart(2, "0")}s`);

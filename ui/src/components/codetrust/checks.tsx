@@ -9,7 +9,7 @@ export function Next({ now, running }: { now?: Now; running?: Stage[] }) {
   if (running) {
     const at = STAGES[running.length];
     return (
-      <ul role="status" className="mb-5 grid grid-cols-4 gap-2.5">
+      <ul role="status" className="mb-5 grid grid-cols-3 gap-2.5">
         {STAGES.map((id, i) => (
           <li key={id} className="min-w-0 rounded-box border border-line bg-panel px-3 py-2">
             <span className="block font-bold text-white capitalize">{id}</span>
@@ -35,9 +35,6 @@ export function Next({ now, running }: { now?: Now; running?: Stage[] }) {
             {c.dir && <span className="text-dim"> in {c.dir}</span>}
           </li>
         ))}
-        <li>
-          <span className="inline-block w-20 text-dim">security</span>gitleaks, semgrep and osv-scanner, those that are installed
-        </li>
       </ul>
       {now.plan.missing.map(([stage, why]) => (
         <p key={stage + why} className="mt-1.5 border-l-2 border-yellow pl-2.5">
@@ -74,7 +71,6 @@ export function Checks({ all, check, now, running, onPick, onOpen }: { all: Chec
   const tiles = [
     [sum.approved, "approved"],
     [sum.warnings, "with warnings"],
-    [sum.review, "need your review"],
     [sum.incomplete, "incomplete"],
     [sum.rejected, "rejected"],
     [`${sum.ran} of ${sum.stages}`, "stages that ran"],

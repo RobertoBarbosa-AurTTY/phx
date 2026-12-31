@@ -1,6 +1,6 @@
 # phx (Phoenix A)
 
-A powerful platform for vibe coding: from the idea to code that is built, tested and audited, with you deciding and the
+A powerful platform for vibe coding: from the idea to code that is built, tested and verified, with you deciding and the
 AI building. In a window (`phx-desktop`, Tauri) and in the terminal (`phx`), over one engine in Rust.
 
 - **Architecture.** Draw the parts of the project and how they connect, choose the technologies, and write the PRD, the
@@ -13,8 +13,6 @@ AI building. In a window (`phx-desktop`, Tauri) and in the terminal (`phx`), ove
 - **Same engine, two faces.** The terminal and the window draw the same state from `crates/engine`; a feature
   that makes sense in both works in both.
 - **CodeTrust.** Whether what an agent changed is verified, by what ran and not by what it says. See [CodeTrust](#codetrust).
-- **Security built in.** A read-only **audit** of a folder (`phx audit`) and a live **attacker** of a running
-  target (`phx attack`), each with the exact command or request that proves a finding. See [Security](#security).
 - **Local and private.** The window opens no TCP port but the model proxy on `127.0.0.1`; what the user sends
   is masked first; what spends money, sends code out or changes files asks first.
 
@@ -47,28 +45,6 @@ Once an hour phx asks GitHub whether a newer release is out. When there is one, 
 phx setup books      # the knowledge engine: a local, offline search over your library
 phx setup voice      # offline speech: Piper (speak) and Whisper (listen)
 ```
-
-## Security
-
-Two layers, both of which the agent and the CLI run the same way, and neither of which calls a model.
-
-- **Layer 1 — audit (reads the code).** `phx audit <folder>` runs gitleaks, osv-scanner and semgrep over a
-  folder and groups the findings into subjects, sorted by what to do first, each carrying the exact command
-  that found it. Secrets are masked; "no findings" is not a clean bill of health. The whole disk and the home
-  folder are refused, so a scan never wanders off the project. `--json` / `--ndjson` stream the events.
-- **Layer 2 — attacker (hits a running target).** `phx attack <url>` maps the site with a same-origin spider,
-  then attacks every parameter it finds (XSS, SQLi, SSTI, SSRF, XXE, open redirect, upload, IDOR/BOLA, CSRF,
-  command injection) plus site-wide checks (headers, exposed files, port recon). Each result keeps the
-  request and response as replayable proof, and a `vulnerable` verdict is re-run to verify. **The scope is
-  locked by the network:** a loopback target is your own copy and every attack runs; any other host needs
-  `--authorized` (you confirm written authorization) and a write/rce attack needs `--destructive` on top. An
-  unauthorized host gets nothing sent to it.
-
-The window's **Security** tab runs both on the project that is open in the chat and draws a **map**: who gets in,
-through which flaw, what that reaches, and the customer data. It takes the folder from the tab and the address from the
-conversation, and only attacks this computer; it can also read a single file (an endpoint, a job, a script). Each flaw
-shows the line to fix, what the running copy answered and what to do. "Cut" simulates a fix and shows how many paths are
-left. What a flaw *reaches* is inferred from its kind, not tested. The terminal has the `secaudit` agent.
 
 ## CodeGraph
 
@@ -128,10 +104,9 @@ commit and gives a verdict made only of what was seen:
 | Changes | git. It also tells a change that makes itself easier to approve: a test deleted or turned off, the types silenced, the command that checks changed |
 | Types | the script `typecheck`, or `tsc --noEmit`, `deno check`, `cargo check` |
 | Tests | the command of `/test`, or the script `test`, or `cargo test` |
-| Security | gitleaks, semgrep and osv-scanner, those that are installed, on what changed; what was in other lines is not counted |
 
-**Rejected**: a stage failed. **Needs your review**: a pattern that may be a serious flaw. **Incomplete**: something was not
-verified, and it says why. **Approved with warnings**: a tool is missing, a test was skipped, or a smaller finding.
+**Rejected**: a stage failed. **Incomplete**: something was not
+verified, and it says why. **Approved with warnings**: a test was skipped, or a smaller finding.
 **Approved**: every stage ran and found nothing, which does not mean that the code is correct. A stage that did not run never
 counts as passed, and neither do tests that ended well without any test in them.
 
@@ -149,7 +124,7 @@ model, a policy for each project, and holding a task of AgentOps until its check
 
 ## Layout
 
-See `AGENTS.md` for the crate map and the rules. In short: `crates/{base,domain,usage,models,security,
+See `AGENTS.md` for the crate map and the rules. In short: `crates/{base,domain,usage,models,
 codegraph,trust,pages,engine}` hold the engine; `apps/{cli,desktop}` only draw and forward; `ui/` is the window's page.
 
 ## License

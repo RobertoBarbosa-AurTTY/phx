@@ -4,7 +4,7 @@ import { DRAFT } from "@/lib/draft";
 import { push } from "@/lib/router";
 import { BUTTON, HEADS, Severity, SIDE, StageMark, took, verdictWord } from "./parts";
 
-const EDGE: Record<Check["verdict"], string> = { approved: "border-green text-green", approved_with_warnings: "border-yellow text-yellow", needs_review: "border-yellow text-yellow", incomplete: "border-yellow text-yellow", rejected: "border-red text-red" };
+const EDGE: Record<Check["verdict"], string> = { approved: "border-green text-green", approved_with_warnings: "border-yellow text-yellow", incomplete: "border-yellow text-yellow", rejected: "border-red text-red" };
 
 /** What was seen at each stage, beside what the conversation says. */
 export function VerdictView({ check, here, stale }: { check: Check; /** The open conversation is in the same folder. */ here: boolean; /** The files are not the ones that were checked. */ stale: boolean }) {
@@ -54,7 +54,6 @@ export function VerdictView({ check, here, stale }: { check: Check; /** The open
                   <th>finding</th>
                   <th className="w-24">stage</th>
                   <th className="w-64">where</th>
-                  <th className="w-28">certainty</th>
                 </tr>
               </thead>
               <tbody>
@@ -68,7 +67,6 @@ export function VerdictView({ check, here, stale }: { check: Check; /** The open
                     </td>
                     <td>{f.stage}</td>
                     <td title={place(f)}>{place(f)}</td>
-                    <td>{f.certainty}</td>
                   </tr>
                 ))}
               </tbody>
@@ -99,7 +97,7 @@ export function VerdictView({ check, here, stale }: { check: Check; /** The open
           <>
             <h2 className="font-bold break-words text-white">{finding.title}</h2>
             <p className="mt-1">
-              <Severity of={finding.severity} /> <span className="text-dim">· {finding.certainty === "confirmed" ? "confirmed by what ran" : "possible: a pattern that is often a flaw"}{finding.blocks && " · blocks"}</span>
+              <Severity of={finding.severity} /> {finding.blocks && <span className="text-dim">· blocks</span>}
             </p>
             {finding.file && <p className="mt-1 break-all">{place(finding)}</p>}
             {finding.evidence && <pre className="mt-2 max-h-96 overflow-auto rounded-box border border-line bg-bg p-3 text-xs whitespace-pre-wrap">{finding.evidence}</pre>}

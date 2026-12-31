@@ -82,8 +82,6 @@ fn main() -> ExitCode {
         [mcp, name] if mcp == "mcp" => return phx_engine::mcp::main(name),
         [bench, options @ ..] if bench == "bench" => return measure(options),
         [setup, part] if setup == "setup" => return install(part),
-        [audit, rest @ ..] if audit == "audit" => return scan(rest),
-        [attack, rest @ ..] if attack == "attack" && !rest.is_empty() => return strike(rest),
         [version] if version == "--version" || version == "-V" => {
             println!("phx {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
@@ -111,122 +109,6 @@ fn measure(options: &[String]) -> ExitCode {
     let run =
         async { learning::bench::run(&learning::bench::Options::read(options)?, |line| println!("{line}")).await };
     finish(tokio::runtime::Runtime::new().map_err(Into::into).and_then(|r| r.block_on(run)).map(drop))
-}
-
-/// Layer 1 of the security audit: the three read-only tools on a folder, as a readable report.
-/// `phx audit <folder>` prints it; `--json` ends with one JSON object; `--ndjson` streams a JSON event per line.
-fn scan(args: &[String]) -> ExitCode {
-    let mode = if args.iter().any(|a| a == "--ndjson") {
-        "ndjson"
-    } else if args.iter().any(|a| a == "--json") {
-        "json"
-    } else {
-        "text"
-    };
-    let here = std::env::current_dir().unwrap_or_default();
-    let target = args
-        .iter()
-        .find(|a| !a.starts_with("--"))
-        .map_or(here.clone(), |a| paths::resolve(&here, &paths::expand_home(a)));
-    let run = async {
-        match mode {
-            "ndjson" => {
-                phx_security::run_audit(&target, |e| println!("{}", serde_json::to_string(&e).unwrap_or_default()))
-                    .await;
-            }
-            "json" => {
-                let mut events = vec![];
-                phx_security::run_audit(&target, |e| events.push(e)).await;
-                println!("{}", serde_json::to_string_pretty(&events).unwrap_or_default());
-            }
-            _ => println!("{}", phx_security::audit_text(&target).await),
-        }
-        Ok(())
-    };
-    finish(tokio::runtime::Runtime::new().map_err(Into::into).and_then(|r| r.block_on(run)))
-}
-
-/// Layer 2 of the security audit: the live attacker against a RUNNING target. `phx attack <url>` prints a
-/// readable report; `--json`/`--ndjson` give the events. The scope is locked by the network: a loopback URL
-/// is your own copy and every attack runs; any other host needs `--authorized`, and a write/rce attack also
-/// needs `--destructive`. "Blocked" is not "safe". `--id 'name|Cookie: s=…'` adds a session for IDOR testing.
-fn strike(args: &[String]) -> ExitCode {
-    use phx_security::{Scope, Target, mode_of};
-    let mut identities = vec![];
-    let mut consumed = std::collections::HashSet::new();
-    let mut i = 0;
-    while i < args.len() {
-        if args[i] == "--id" && i + 1 < args.len() {
-            consumed.insert(i);
-            consumed.insert(i + 1);
-            let raw = &args[i + 1];
-            let (name, line) = raw.split_once('|').unwrap_or(("", raw.as_str()));
-            if let Some((k, v)) = line.split_once(':') {
-                let name =
-                    if name.is_empty() { format!("id{}", identities.len() + 1) } else { name.trim().to_string() };
-                identities.push(phx_security::attack::Identity {
-                    name,
-                    headers: std::collections::HashMap::from([(k.trim().to_string(), v.trim().to_string())]),
-                });
-            }
-            i += 2;
-            continue;
-        }
-        i += 1;
-    }
-    let flag = |f: &str| args.iter().any(|a| a == f);
-    let Some(raw) =
-        args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && !consumed.contains(i)).map(|(_, a)| a)
-    else {
-        eprintln!("usage: phx attack <url> [--id 'name|Cookie: s=…'] [--authorized] [--destructive] [--json|--ndjson]");
-        return ExitCode::FAILURE;
-    };
-    let with_scheme =
-        if raw.starts_with("http://") || raw.starts_with("https://") { raw.clone() } else { format!("http://{raw}") };
-    let Ok(url) = phx_security::attack::parse_url(&with_scheme) else {
-        eprintln!("phx: not a valid URL: {raw}");
-        return ExitCode::FAILURE;
-    };
-    let external = mode_of(&url.origin) == phx_security::Mode::Prod;
-    let target = Target {
-        base: url.origin.clone(),
-        url: url.full,
-        scope: Scope { targets: if external { vec![url.host_port] } else { vec![] }, authorized: flag("--authorized") },
-        destructive: flag("--destructive"),
-        identities,
-    };
-    let mode = if flag("--ndjson") {
-        "ndjson"
-    } else if flag("--json") {
-        "json"
-    } else {
-        "text"
-    };
-    let run = async {
-        let timeout = std::time::Duration::from_secs(15);
-        match mode {
-            "ndjson" => {
-                let send = phx_security::attack::raw_sender(target.clone(), timeout);
-                phx_security::run_attack(
-                    &target,
-                    &send,
-                    |e| println!("{}", serde_json::to_string(&e).unwrap_or_default()),
-                    3,
-                    None,
-                )
-                .await;
-            }
-            "json" => {
-                let send = phx_security::attack::raw_sender(target.clone(), timeout);
-                let mut events = vec![];
-                phx_security::run_attack(&target, &send, |e| events.push(e), 3, None).await;
-                println!("{}", serde_json::to_string_pretty(&events).unwrap_or_default());
-            }
-            _ => println!("{}", phx_security::attack_text(&target, timeout).await),
-        }
-        Ok(())
-    };
-    finish(tokio::runtime::Runtime::new().map_err(Into::into).and_then(|r| r.block_on(run)))
 }
 
 fn finish(done: Result<()>) -> ExitCode {

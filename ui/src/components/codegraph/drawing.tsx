@@ -1,6 +1,6 @@
 import { memo, useMemo } from "react";
 import { baseName, type CodeFile, type Edge, type Index, lineOf, PILL, place, placeImpact, type Reached, type Role, type Scope } from "@/lib/codegraph";
-import { PanZoom } from "../security/pan-zoom";
+import { PanZoom } from "../pan-zoom";
 
 export const ROLE_COLOR: Record<Role, string> = { module: "var(--color-blue)", component: "var(--color-purple)", test: "var(--color-green)" };
 /** The same as on the sides: the zoom buttons float over the corner. */

@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { BOX, LEAD, type Look, type Member, type Part, partsOf, placeRun, type Run, type Seen, seenPart, standing } from "@/lib/agentops";
-import { PanZoom } from "../security/pan-zoom";
+import { PanZoom } from "../pan-zoom";
 import { EDGE, State, under } from "./parts";
 
 const CARD = "absolute flex flex-col justify-between rounded-box border px-3.5 py-2.5 text-left text-[13px]";

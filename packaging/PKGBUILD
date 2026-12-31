@@ -2,16 +2,13 @@
 pkgname=phx
 pkgver=0.1.0
 pkgrel=1
-pkgdesc="Platform for vibe coding: architecture, screens, agents and security (terminal + window)"
+pkgdesc="Platform for vibe coding: architecture, screens and agents (terminal + window)"
 arch=('x86_64' 'aarch64')
 url="https://github.com/RobertoBarbosa-AurTTY/phx"
 license=('MIT')
 depends=('webkit2gtk-4.1' 'gtk3')
 makedepends=('rust' 'cargo' 'nodejs' 'npm')
 optdepends=(
-  'gitleaks: secret scanning for phx audit'
-  'osv-scanner: dependency scanning for phx audit'
-  'semgrep: code scanning for phx audit'
   'python: the books (phx setup books) and the voice (phx setup voice)'
 )
 options=('!lto')

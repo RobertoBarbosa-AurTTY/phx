@@ -19,7 +19,7 @@ static FAILED: AtomicU32 = AtomicU32::new(0);
 pub fn tools() -> Value {
     json!([{
         "name": CHECK,
-        "description": "Verifies everything that is different from the last commit, with the project's own tools: checks the types, runs the tests and looks for secrets and known flaws in what changed. Call it once when you finish changing code, before you say that it is done; it may take minutes. The verdict comes from what ran, not from your summary. Correct what it confirms and call it again. Never weaken a test or a setting to pass, and tell the user what was not verified.",
+        "description": "Verifies everything that is different from the last commit, with the project's own tools: checks the types and runs the tests. Call it once when you finish changing code, before you say that it is done; it may take minutes. The verdict comes from what ran, not from your summary. Correct what it confirms and call it again. Never weaken a test or a setting to pass, and tell the user what was not verified.",
         "inputSchema": {"type": "object", "required": ["summary"], "properties": {
             "summary": {"type": "string", "description": "what you changed and what you believe works, in one or two sentences: it is shown to the user beside what was seen"}
         }},

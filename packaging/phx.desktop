@@ -2,7 +2,7 @@
 Type=Application
 Name=phx
 GenericName=AI chat
-Comment=Platform for vibe coding: architecture, screens, agents and security
+Comment=Platform for vibe coding: architecture, screens and agents
 Exec=phx-desktop %U
 Icon=phx
 Terminal=false

@@ -3607,7 +3607,6 @@ dependencies = [
  "phx-engine",
  "phx-models",
  "phx-pages",
- "phx-security",
  "phx-usage",
  "ratatui",
  "regex",
@@ -3664,7 +3663,6 @@ dependencies = [
  "phx-domain",
  "phx-engine",
  "phx-pages",
- "phx-security",
  "phx-trust",
  "phx-usage",
  "serde",
@@ -3757,27 +3755,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "phx-security"
-version = "0.1.0"
-dependencies = [
- "futures-util",
- "phx-base",
- "regex",
- "reqwest",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "uuid",
-]
-
-[[package]]
 name = "phx-trust"
 version = "0.1.0"
 dependencies = [
  "phx-base",
  "phx-domain",
- "phx-security",
  "regex",
  "serde",
  "serde_json",
