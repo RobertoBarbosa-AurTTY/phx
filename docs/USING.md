@@ -206,4 +206,9 @@ To keep a copy of what is yours, copy the first two.
 | `PHX_NO_UPDATE_CHECK=1`, `PHX_NO_NOTIFY=1` | no look for a newer release; no notifications |
 | `PHX_WHISPER`, `PHX_SPEAK`, `PHX_VOICE` | the model that hears, the online voice and the voice of this computer |
 | `PHX_EMBED_MODEL`, `PHX_RERANK_MODEL` | the models that search the books by meaning |
+| `PHX_KNOWLEDGE_DIRS` | more folders with books, separated by `:` |
+| `PHX_KNOWLEDGE_SNAPSHOT` | the file where the search of the books exports its index, and restores it from |
+| `PHX_KNOWLEDGE_IDLE` | seconds without use until the search lets go of the memory of its models (600) |
 | `CTUI_RADAR_LIMIT` | searches of `radar_search` a day (10) |
+
+The other variables that begin with `CTUI_` are set by phx for the programs it starts.
