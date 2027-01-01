@@ -1,7 +1,10 @@
-//! Finds the files of a project, parses the ones that changed and joins them by their imports.
+//! Finds the files of a project, parses the ones that changed and joins them by their imports and their calls.
 use crate::alias::{self, Alias};
-use crate::graph::{Edge, File, Index, Role, Unresolved};
-use crate::parse::{Parsed, parse};
+use crate::graph::{Call, Edge, File, Index, Role, Unresolved};
+use crate::lang::Lang;
+use crate::links::{Links, To, folder, taken};
+use crate::parse::{Kind, Parsed, parse};
+use crate::{go, python, rust};
 use oxc_resolver::{Resolution, ResolveError, ResolveOptions, Resolver, TsconfigDiscovery};
 use phx_base::{files, format, paths, shell};
 use serde::{Deserialize, Serialize};
@@ -12,16 +15,13 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 /// Another number leaves the saved files behind: change it when what is parsed changes.
-const VERSION: u32 = 2;
-const CODE: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
-/// Made by programs, even when they are in git.
-const GENERATED: [&str; 8] = ["node_modules", "dist", "build", "coverage", ".git", ".next", "out", "target"];
+const VERSION: u32 = 3;
 /// Bigger than this it was not written by hand.
 const MAX_BYTES: u64 = 1024 * 1024;
 
 /// Where an import goes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-enum Goes {
+pub enum Goes {
     /// A file of the project.
     File(String),
     /// A package, or a file that is not code.
@@ -30,12 +30,12 @@ enum Goes {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
-struct Entry {
+pub struct Entry {
     changed: u64,
     size: u64,
-    parsed: Parsed,
-    /// One for each import, in the same order.
-    goes: Vec<Goes>,
+    pub parsed: Parsed,
+    /// One for each import, in the same order. Only for scripts: the others are followed by the names of the files.
+    pub goes: Vec<Goes>,
 }
 
 /// A file to look at: its path, change and size, and what was parsed when only its imports go elsewhere.
@@ -49,16 +49,11 @@ struct Saved {
     files: HashMap<String, Entry>,
 }
 
-fn is_code(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    let code = name.rsplit_once('.').is_some_and(|(_, ext)| CODE.contains(&ext));
-    code && !name.contains(".min.") && !path.split('/').any(|part| GENERATED.contains(&part))
-}
-
-/// Whether there is a project of TypeScript or JavaScript here, or in a folder right inside.
+/// Whether there is a project of a language that is read here, or in a folder right inside.
 pub fn applies(cwd: &Path) -> bool {
     let is = |dir: &Path| {
-        dir.join("tsconfig.json").exists() || dir.join("package.json").exists() || dir.join("deno.json").exists()
+        let all = ["tsconfig.json", "package.json", "deno.json", "Cargo.toml", "go.mod"];
+        all.iter().chain(&["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"]).any(|f| dir.join(f).exists())
     };
     cwd != paths::home()
         && (is(cwd) || fs::read_dir(cwd).into_iter().flatten().flatten().take(200).any(|e| is(&e.path())))
@@ -110,7 +105,7 @@ fn build(root: &Path, mut listed: Vec<String>, saved: &Path) -> Index {
         listed.iter().filter(setting).filter_map(|p| Some((p, stamp(&root.join(p))?))).collect();
     let code: Vec<(String, u64, u64)> = listed
         .iter()
-        .filter(|p| is_code(p))
+        .filter(|p| Lang::of(p).is_some())
         .filter_map(|p| stamp(&root.join(p)).map(|(changed, size)| (p.clone(), changed, size)))
         .filter(|(_, _, size)| *size <= MAX_BYTES)
         .collect();
@@ -146,10 +141,19 @@ fn build(root: &Path, mut listed: Vec<String>, saved: &Path) -> Index {
         let read = |(path, changed, size, before): &Work| {
             let full = root.join(path);
             let parsed = before.clone().unwrap_or_else(|| match fs::read(&full) {
-                Ok(bytes) => parse(&full, &String::from_utf8_lossy(&bytes)),
+                Ok(bytes) => {
+                    let text = String::from_utf8_lossy(&bytes);
+                    match Lang::of(path) {
+                        Some(Lang::Python) => python::parse(&text),
+                        Some(Lang::Rust) => rust::parse(&text),
+                        Some(Lang::Go) => go::parse(&text),
+                        _ => parse(&full, &text),
+                    }
+                }
                 Err(e) => Parsed { problem: Some(e.to_string()), ..Parsed::default() },
             });
-            let goes = parsed.imports.iter().map(|i| goes(&follow, root, &full, &i.from, &known)).collect();
+            let scripts = if Lang::of(path) == Some(Lang::Script) { parsed.imports.as_slice() } else { &[] };
+            let goes = scripts.iter().map(|i| goes(&follow, root, &full, &i.from, &known)).collect();
             (path.clone(), Entry { changed: *changed, size: *size, parsed, goes })
         };
         let done: Vec<(String, Entry)> = std::thread::scope(|scope| {
@@ -168,8 +172,14 @@ fn build(root: &Path, mut listed: Vec<String>, saved: &Path) -> Index {
             eprintln!("phx: could not save the index of the code: {e}");
         }
     }
-    let packages: Vec<&str> = settings.iter().filter_map(|(p, _)| p.rsplit_once('/').map(|(dir, _)| dir)).collect();
-    let mut index = join(entries, &packages);
+    let name = |p: &str| p.rsplit('/').next().and_then(Lang::of_manifest);
+    let manifests: Vec<&str> = listed.iter().map(String::as_str).filter(|p| name(p).is_some()).collect();
+    let mut packages: Vec<(Lang, &str)> =
+        manifests.iter().filter_map(|p| Some((name(p).filter(|l| *l != Lang::Script)?, folder(p)))).collect();
+    packages.extend(settings.iter().map(|(p, _)| (Lang::Script, folder(p))));
+    packages.retain(|(_, dir)| !dir.is_empty());
+    let links = Links::new(root, &entries, &manifests);
+    let mut index = join(&entries, &links, &packages);
     index.root = root.to_path_buf();
     index.parsed = parsed;
     index.at = format::now_ms();
@@ -249,49 +259,94 @@ fn goes(follow: &Follow, root: &Path, file: &Path, from: &str, known: &HashSet<&
     }
 }
 
-fn role(path: &str) -> Role {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    let test = name.contains(".test.") || name.contains(".spec.") || path.split('/').any(|p| p == "__tests__");
-    if test {
+fn role(path: &str, lang: Lang) -> Role {
+    if lang.is_test(path) {
         Role::Test
-    } else if name.ends_with(".tsx") || name.ends_with(".jsx") {
+    } else if path.ends_with(".tsx") || path.ends_with(".jsx") {
         Role::Component
     } else {
         Role::Module
     }
 }
 
-fn join(entries: BTreeMap<String, Entry>, packages: &[&str]) -> Index {
-    let at: HashMap<&str, usize> = entries.keys().enumerate().map(|(i, p)| (p.as_str(), i)).collect();
+/// The relations of one file with the others: two imports of the same file are one.
+struct Relations<'a> {
+    from: usize,
+    edges: &'a mut Vec<Edge>,
+    seen: HashMap<usize, usize>,
+}
+
+impl Relations<'_> {
+    fn add(&mut self, to: usize, line: u32, type_only: bool, names: &[String]) {
+        if to == self.from {
+            return;
+        }
+        let i = *self.seen.entry(to).or_insert_with(|| {
+            self.edges.push(Edge { from: self.from, to, line, type_only: true, names: vec![] });
+            self.edges.len() - 1
+        });
+        let edge = &mut self.edges[i];
+        edge.type_only &= type_only;
+        edge.names.extend(names.iter().filter(|n| !edge.names.contains(n)).cloned().collect::<Vec<_>>());
+    }
+}
+
+fn join(entries: &BTreeMap<String, Entry>, links: &Links, packages: &[(Lang, &str)]) -> Index {
     let mut index = Index::default();
     for (from, (path, entry)) in entries.iter().enumerate() {
-        let mut to_seen: HashMap<usize, usize> = HashMap::new();
-        for (import, goes) in entry.parsed.imports.iter().zip(&entry.goes) {
-            let to = match goes {
-                Goes::File(to) => match at.get(to.as_str()) {
-                    Some(to) if *to != from => *to,
-                    _ => continue,
-                },
-                Goes::Outside => continue,
-                Goes::Nowhere => {
-                    index.unresolved.push(Unresolved { file: from, import: import.from.clone(), line: import.line });
-                    continue;
-                }
-            };
-            // Two imports of the same file are one relation.
-            let i = *to_seen.entry(to).or_insert_with(|| {
-                index.edges.push(Edge { from, to, line: import.line, type_only: true, names: vec![] });
-                index.edges.len() - 1
-            });
-            let edge = &mut index.edges[i];
-            edge.type_only &= import.type_only;
-            edge.names.extend(import.names.iter().filter(|n| !edge.names.contains(n)).cloned().collect::<Vec<_>>());
+        let lang = links.lang(from);
+        let uses = &entry.parsed.uses;
+        let mut relations = Relations { from, edges: &mut index.edges, seen: HashMap::new() };
+        // In Go what is used tells the file; the import only tells the package.
+        for one in uses.iter().filter(|_| lang == Lang::Go) {
+            let short = one.name.splitn(3, '.').take(2).collect::<Vec<_>>().join(".");
+            let found = links.symbol(from, &short).or_else(|| links.symbol(from, crate::sitter::first(&one.name)));
+            if let Some((to, name)) = found {
+                relations.add(to, one.line, false, &[taken(&name)]);
+            }
         }
-        let inside = |dir: &&&str| path.strip_prefix(**dir).is_some_and(|rest| rest.starts_with('/'));
+        for (import, to) in entry.parsed.imports.iter().zip(&links.to[from]) {
+            match to {
+                To::Outside => {}
+                To::Nowhere => {
+                    index.unresolved.push(Unresolved { file: from, import: import.from.clone(), line: import.line });
+                }
+                To::File(to, _) if lang == Lang::Script => {
+                    relations.add(*to, import.line, import.type_only, &import.names);
+                }
+                To::File(to, _) if lang == Lang::Go => {
+                    // Imported only to run, or for what was not found: any of its files.
+                    let package = links.package(*to);
+                    if !package.iter().any(|f| relations.seen.contains_key(f)) {
+                        for file in package.iter().filter(|f| index.files.get(**f).is_none_or(|f| f.role != Role::Test))
+                        {
+                            relations.add(*file, import.line, false, &["*".into()]);
+                        }
+                    }
+                }
+                To::File(to, name) => relations.add(*to, import.line, import.type_only, &[taken(name)]),
+            }
+        }
+        // `crate::pay::tax()` needs no `use`, and `store::disk::sync()` needs more than the `store` that was imported.
+        for one in uses.iter().filter(|_| matches!(lang, Lang::Rust | Lang::Python)) {
+            if let Some((to, name)) = links.needs(from, &one.name) {
+                relations.add(to, one.line, false, &[taken(&name)]);
+            }
+        }
+        for one in uses.iter().filter(|u| u.call) {
+            let Some((to, name)) = links.symbol(from, &one.name) else { continue };
+            // `ID(3)` in Go changes the type of a value.
+            let type_ = matches!(links.kind(to, &name), Some(Kind::Struct | Kind::Type | Kind::Interface));
+            if lang != Lang::Go || !type_ {
+                index.calls.push(Call { from, by: one.by.clone(), to, name, line: one.line });
+            }
+        }
+        let inside = |dir: &&str| path.strip_prefix(*dir).is_some_and(|rest| rest.starts_with('/'));
+        let mine = packages.iter().filter(|(l, _)| *l == lang).map(|(_, dir)| *dir);
         index.files.push(File {
             path: path.clone(),
-            package: packages.iter().filter(inside).max_by_key(|d| d.len()).map_or(String::new(), ToString::to_string),
-            role: role(path),
+            package: mine.filter(inside).max_by_key(|d| d.len()).map_or(String::new(), ToString::to_string),
+            role: role(path, lang),
             lines: entry.parsed.lines,
             symbols: entry.parsed.symbols.clone(),
             problem: entry.parsed.problem.clone(),
@@ -307,7 +362,7 @@ pub fn source(cwd: &Path, file: &str) -> Result<String, String> {
     let gone = || format!("Could not open {file}.");
     let root = real(cwd).map_err(|_| gone())?;
     let path = real(&root.join(file)).map_err(|_| gone())?;
-    let inside = path.strip_prefix(&root).is_ok() && is_code(file);
+    let inside = path.strip_prefix(&root).is_ok() && Lang::of(file).is_some();
     if !inside || stamp(&path).is_none_or(|(_, size)| size > MAX_BYTES) {
         return Err(gone());
     }
@@ -366,12 +421,32 @@ pub(crate) mod tests {
 
     #[test]
     fn only_code_that_people_wrote() {
-        for yes in ["a.ts", "src/b.tsx", "x/y.cjs"] {
-            assert!(is_code(yes), "{yes}");
+        for yes in ["a.ts", "src/b.tsx", "x/y.cjs", "a.rs", "build/b.go", "c.py"] {
+            assert!(Lang::of(yes).is_some(), "{yes}");
         }
-        for no in ["a.rs", "ts", "node_modules/a/i.js", "ui/dist/a.js", "a.min.js", "web/.next/x.js", "coverage/l.js"] {
-            assert!(!is_code(no), "{no}");
+        for no in [
+            "a.rb",
+            "ts",
+            "vendor/a/b.go",
+            "target/x.rs",
+            ".venv/lib/c.py",
+            "node_modules/a/i.js",
+            "ui/dist/a.js",
+            "a.min.js",
+            "web/.next/x.js",
+            "coverage/l.js",
+        ] {
+            assert!(Lang::of(no).is_none(), "{no}");
         }
+    }
+
+    #[test]
+    fn a_project_of_each_language_has_a_graph() {
+        for manifest in ["package.json", "Cargo.toml", "go.mod", "pyproject.toml", "requirements.txt", "api/go.mod"] {
+            let p = Project::new(&[(manifest, "")]);
+            assert!(applies(&p.dir.path().join("p")), "{manifest}");
+        }
+        assert!(!applies(&Project::new(&[("notes.md", "")]).dir.path().join("p")));
     }
 
     #[test]

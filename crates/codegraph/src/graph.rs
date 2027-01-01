@@ -1,7 +1,9 @@
-//! The graph and what can be asked of it. Every relation comes from an import that is written in the code, with its line.
+//! The graph and what can be asked of it. Every relation comes from an import, a path or a call that is
+//! written in the code, with its line.
+use crate::lang::Lang;
 use crate::parse::Symbol;
 use serde::Serialize;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -16,7 +18,7 @@ pub enum Role {
 pub struct File {
     /// From the folder of the project, always with `/`. It is what names the file.
     pub path: String,
-    /// The folder of its `package.json` or `tsconfig.json`; empty for that of the project.
+    /// The folder of its `package.json`, `tsconfig.json`, `Cargo.toml`, `go.mod` or `pyproject.toml`; empty for that of the project.
     pub package: String,
     pub role: Role,
     pub lines: u32,
@@ -26,7 +28,7 @@ pub struct File {
     pub changed: u64,
 }
 
-/// `from` imports `to`; both are places in `files`.
+/// `from` imports `to`, or names what is in it; both are places in `files`.
 #[derive(Clone, Debug, Serialize)]
 pub struct Edge {
     pub from: usize,
@@ -34,6 +36,17 @@ pub struct Edge {
     pub line: u32,
     pub type_only: bool,
     pub names: Vec<String>,
+}
+
+/// In the file `from`, the symbol `by` calls `name`, which is declared in the file `to`.
+#[derive(Clone, Debug, Serialize)]
+pub struct Call {
+    pub from: usize,
+    /// Empty when it is outside of every symbol.
+    pub by: String,
+    pub to: usize,
+    pub name: String,
+    pub line: u32,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -68,6 +81,8 @@ pub struct Index {
     pub root: PathBuf,
     pub files: Vec<File>,
     pub edges: Vec<Edge>,
+    /// Those that the names tell. One through a value (`x.go()`) needs its type, and is not here.
+    pub calls: Vec<Call>,
     pub cycles: Vec<Cycle>,
     pub unresolved: Vec<Unresolved>,
     /// How many were read this time; the others had not changed.
@@ -87,7 +102,9 @@ impl Index {
         let found: Vec<usize> = (0..self.files.len()).filter(|i| self.files[*i].path.ends_with(&end)).collect();
         match found[..] {
             [one] => Ok(one),
-            [] => Err(format!("{name} is not in the graph (TypeScript and JavaScript files of this project)")),
+            [] => Err(format!(
+                "{name} is not in the graph (TypeScript, JavaScript, Python, Rust and Go files of this project)"
+            )),
             _ => {
                 let some: Vec<_> = found.iter().take(10).map(|i| self.files[*i].path.as_str()).collect();
                 Err(format!("{} files end in {name}: {}", found.len(), some.join(", ")))
@@ -103,9 +120,31 @@ impl Index {
         self.edges.iter().filter(move |e| e.to == file)
     }
 
+    /// The calls that end in a symbol, or in a method of it, and how many calls away each is; the nearest first.
+    pub fn callers(&self, file: usize, symbol: &str) -> Vec<(&Call, u32)> {
+        let mut to: HashMap<(usize, &str), Vec<&Call>> = HashMap::new();
+        self.calls.iter().for_each(|c| to.entry((c.to, &c.name)).or_default().push(c));
+        let own = format!("{symbol}.");
+        let first = self.files[file].symbols.iter().map(|s| s.name.as_str());
+        let mut queue: VecDeque<_> =
+            first.filter(|n| *n == symbol || n.starts_with(&own)).map(|n| ((file, n), 1)).collect();
+        let mut seen: HashSet<(usize, &str)> = queue.iter().map(|(at, _)| *at).collect();
+        let mut found = vec![];
+        while let Some((at, steps)) = queue.pop_front() {
+            for call in to.get(&at).into_iter().flatten() {
+                found.push((*call, steps));
+                if !call.by.is_empty() && seen.insert((call.from, &call.by)) {
+                    queue.push_back(((call.from, &call.by), steps + 1));
+                }
+            }
+        }
+        found
+    }
+
     /// What may be affected when `file` changes, the nearest first. With `symbol`, it starts at the files that take that name
-    /// from it, or all of it.
+    /// from it, or all of it. A method does not need its type to be named, so it starts at all of them.
     pub fn impact(&self, file: usize, symbol: Option<&str>) -> Vec<Reached> {
+        let symbol = symbol.filter(|s| !s.contains('.'));
         let users = self.neighbours(self.edges.iter().map(|e| (e.to, e)));
         let mut seen = HashSet::from([file]);
         let mut queue = VecDeque::from([(file, 0)]);
@@ -162,9 +201,12 @@ impl Index {
     }
 
     pub(crate) fn find_cycles(&self) -> Vec<Cycle> {
-        let running: Vec<Vec<usize>> = self.groups(|e| !e.type_only);
+        // In Rust and Go the files of a package may need each other without harm.
+        let ordered: Vec<bool> =
+            self.files.iter().map(|f| Lang::of(&f.path).is_some_and(Lang::loads_in_order)).collect();
+        let running: Vec<Vec<usize>> = self.groups(|e| ordered[e.from] && !e.type_only);
         let mut cycles: Vec<Cycle> = self
-            .groups(|_| true)
+            .groups(|e| ordered[e.from])
             .into_iter()
             .map(|files| {
                 let inner = running.iter().find(|g| files.contains(&g[0]));

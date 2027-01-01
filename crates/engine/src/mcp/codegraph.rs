@@ -1,4 +1,4 @@
-//! What the code of the project imports and what a change reaches. It only reads. `CTUI_PROJECT_DIR` is its folder.
+//! What the code of the project imports and calls, and what a change reaches. It only reads. `CTUI_PROJECT_DIR` is its folder.
 use super::{required, text};
 use anyhow::{Context, anyhow, bail};
 use phx_base::{env, paths};
@@ -16,27 +16,27 @@ pub fn tools() -> Value {
     json!([
         {
             "name": TOOLS[0],
-            "description": "What may be affected when a TypeScript or JavaScript file of this project changes: who imports it, directly and through others, and the tests among them, each with file and line. With `symbol`, only who takes that name. Use it before changing what is exported.",
-            "inputSchema": {"type": "object", "required": ["file"], "properties": {"file": file(), "symbol": string("an exported name of that file")}},
+            "description": "What may be affected when a TypeScript, JavaScript, Python, Rust or Go file of this project changes: who needs it, directly and through others, the tests among them, and which functions call what it has, each with file and line. With `symbol`, only who takes that name, and its callers, direct and through others. Calls through a value (x.name()) are not seen. Use it before changing what others use.",
+            "inputSchema": {"type": "object", "required": ["file"], "properties": {"file": file(), "symbol": string("a name of that file; a method as Type.method")}},
         },
         {
             "name": TOOLS[1],
-            "description": "One file without reading it: its symbols with their lines, what it imports and who imports it.",
+            "description": "One file without reading it: its symbols with their lines, what it imports and calls, and who imports and calls it.",
             "inputSchema": {"type": "object", "required": ["file"], "properties": {"file": file()}},
         },
         {
             "name": TOOLS[2],
-            "description": "Where functions, components, classes, types and files whose name has this text are.",
+            "description": "Where functions, methods, components, classes, types and files whose name has this text are.",
             "inputSchema": {"type": "object", "required": ["name"], "properties": {"name": string("the name, or a part of it")}},
         },
         {
             "name": TOOLS[3],
-            "description": "How one file comes to depend on another: the shortest chain of imports.",
+            "description": "How one file comes to depend on another: the shortest chain of imports, or of names used from another file.",
             "inputSchema": {"type": "object", "required": ["from", "to"], "properties": {"from": file(), "to": file()}},
         },
         {
             "name": TOOLS[4],
-            "description": "The circular imports of the project, and whether each is there at run time or only in the types.",
+            "description": "The circular imports of the project in TypeScript, JavaScript and Python (in Rust and Go they do no harm), and whether each is there at run time or only in the types.",
             "inputSchema": {"type": "object", "properties": {}},
         },
     ])
@@ -83,6 +83,11 @@ mod tests {
         assert!(call("codegraph_impact", json!({"file": "a.ts"})).await.contains(r#""direct_dependents":["b.ts:1"]"#));
         write("c.ts", "import './b';");
         assert!(call("codegraph_impact", json!({"file": "a.ts"})).await.contains("c.ts:1 via b.ts"));
+        write("pay.go", "package shop\nfunc Pay() {}\n");
+        write("cart.go", "package shop\nfunc Total() { Pay() }\n");
+        let pay = call("codegraph_impact", json!({"file": "pay.go", "symbol": "Pay"})).await;
+        assert!(pay.contains(r#""callers":["cart.go:2 Total"]"#), "{pay}");
+        assert!(call("codegraph_file", json!({"file": "cart.go"})).await.contains("2: Total -> pay.go Pay"));
         assert_eq!(call("codegraph_impact", json!({})).await, "error: file is required");
         assert!(call("codegraph_file", json!({"file": "z.ts"})).await.starts_with("error: z.ts is not in the graph"));
         assert_eq!(call("nope", json!({})).await, "error: unknown tool: nope");

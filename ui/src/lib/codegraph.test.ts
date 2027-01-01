@@ -1,9 +1,9 @@
 import { expect, test } from "vitest";
-import { type CodeFile, type Edge, type Index, latestPackage, lineOf, mostUsed, place, placeImpact, scopeOf, shortPath, symbolUse, treeOf } from "./codegraph";
+import { callCounts, callsOf, type CodeFile, type Edge, type Index, latestPackage, lineOf, mostUsed, place, placeImpact, scopeOf, shortPath, symbolKey, symbolUse, treeOf } from "./codegraph";
 
 const file = (path: string, more: Partial<CodeFile> = {}): CodeFile => ({ path, package: "ui", role: path.endsWith(".tsx") ? "component" : "module", lines: 1, symbols: [], problem: null, changed: 0, ...more });
 const edge = (from: number, to: number, names = ["x"], type_only = false): Edge => ({ from, to, line: 1, type_only, names });
-const make = (files: CodeFile[], edges: Edge[] = []): Index => ({ files, edges, cycles: [], unresolved: [], parsed: 0, at: 0 });
+const make = (files: CodeFile[], edges: Edge[] = []): Index => ({ files, edges, calls: [], cycles: [], unresolved: [], parsed: 0, at: 0 });
 const ui = make(
   [file("ui/src/main.tsx"), file("ui/src/chat/a.tsx"), file("ui/src/shop/b.tsx"), file("ui/src/lib/x.ts"), file("ui/src/lib/y.ts"), file("ui/vite.config.ts"), file("cli/z.ts", { package: "cli", changed: 9 })],
   [edge(0, 1), edge(0, 2), edge(0, 3), edge(1, 3, ["a", "*"]), edge(2, 3, ["*"]), edge(2, 4), edge(6, 3, ["b"])],
@@ -51,6 +51,15 @@ test("who takes a whole file is not counted as using a symbol", () => {
   const scope = scopeOf(ui, undefined);
   expect(symbolUse(scope, 3, "a")).toEqual({ named: 1, whole: 1 });
   expect(symbolUse(scope, 3, "b")).toEqual({ named: 1, whole: 2 });
+});
+
+test("the calls of a file are those with other files, and a symbol counts all of its own", () => {
+  const call = (from: number, by: string, to: number, name: string) => ({ from, by, to, name, line: 1 });
+  const index = { ...ui, calls: [call(1, "A", 3, "x"), call(3, "y", 3, "x"), call(3, "x", 4, "z")] };
+  expect(callsOf(index, 3).by.map((c) => c.by)).toEqual(["A"]);
+  expect(callsOf(index, 3).to.map((c) => c.name)).toEqual(["z"]);
+  expect(callCounts(index).get(symbolKey(3, "x"))).toBe(2);
+  expect(callCounts(index).get(symbolKey(4, "x"))).toBeUndefined();
 });
 
 test("the tree and the short names", () => {

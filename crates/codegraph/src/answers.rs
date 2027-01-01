@@ -1,5 +1,5 @@
 //! What an agent gets: only what was asked, with the file and the line that prove it, and never the whole graph.
-use crate::graph::{Edge, Index, Role};
+use crate::graph::{Call, Edge, Index, Role};
 use serde_json::{Value, json};
 
 /// The most of a list that goes in an answer; how many there are is always said.
@@ -26,9 +26,33 @@ impl Index {
     }
 }
 
+impl Index {
+    /// Where a call is written, and in which symbol.
+    fn call(&self, c: &Call) -> String {
+        format!("{}:{} {}", self.name(c.from), c.line, if c.by.is_empty() { "(outside of any symbol)" } else { &c.by })
+    }
+
+    /// The symbol of a file as it is kept: `Cart::total` and `total` are `Cart.total`, when no other method has the name.
+    fn symbol(&self, file: usize, name: &str) -> String {
+        let name = name.replace("::", ".");
+        let all = || self.files[file].symbols.iter().map(|s| &s.name);
+        let end = format!(".{name}");
+        let mut methods = all().filter(|s| s.ends_with(&end));
+        match (all().any(|s| *s == name), methods.next(), methods.next()) {
+            (false, Some(one), None) => one.clone(),
+            _ => name,
+        }
+    }
+}
+
+/// What a list of callers does not have.
+const CALLS: &str = "calls through a value (x.name()) need its type and are not listed: an empty list does not mean that nobody calls it";
+
 /// What may break when a file changes, or one symbol of it.
 pub fn impact(index: &Index, file: &str, symbol: Option<&str>) -> Result<Value, String> {
     let at = index.find(file)?;
+    let symbol = symbol.map(|s| index.symbol(at, s));
+    let symbol = symbol.as_deref();
     if let Some(symbol) = symbol
         && !index.files[at].symbols.iter().any(|s| s.name == symbol)
         && !index.used_by(at).any(|e| e.names.iter().any(|n| n == symbol))
@@ -46,7 +70,10 @@ pub fn impact(index: &Index, file: &str, symbol: Option<&str>) -> Result<Value, 
         "tests": list(reached.iter().filter(|r| test(r.file)).map(|r| index.name(r.file))),
     });
     match symbol {
-        None => answer["direct_dependents"] = list(edges().map(|e| index.place(e))),
+        None => {
+            answer["direct_dependents"] = list(edges().map(|e| index.place(e)));
+            answer["callers"] = list(calls_from_others(index, at).map(|c| format!("{} -> {}", index.call(c), c.name)));
+        }
         Some(symbol) => {
             let named = |e: &&Edge| e.names.iter().any(|n| n == symbol);
             answer["symbol"] = symbol.into();
@@ -54,6 +81,14 @@ pub fn impact(index: &Index, file: &str, symbol: Option<&str>) -> Result<Value, 
             answer["may_use_it"] = list(edges().filter(|e| !named(e)).map(|e| index.place(e)));
             answer["note"] =
                 "may_use_it imports the whole module (*): whether it uses this symbol was not checked".into();
+            if symbol.contains('.') {
+                answer["note"] = "may_use_it needs the file; whether it uses this method was not checked".into();
+            }
+            let callers = index.callers(at, symbol);
+            let steps = |far: bool| callers.iter().filter(move |(_, steps)| (*steps > 1) == far);
+            answer["callers"] = list(steps(false).map(|(c, _)| index.call(c)));
+            answer["transitive_callers"] = list(steps(true).map(|(c, _)| format!("{} via {}", index.call(c), c.name)));
+            answer["callers_note"] = CALLS.into();
         }
     }
     answer["transitive_dependents"] = list(
@@ -66,6 +101,10 @@ pub fn impact(index: &Index, file: &str, symbol: Option<&str>) -> Result<Value, 
         answer["note"] = "no file imports it, but it may still run: started by its path, by a scheduler, as a route or as the entry of the program. That was not checked: do not take it as unused".into();
     }
     Ok(answer)
+}
+
+fn calls_from_others(index: &Index, file: usize) -> impl Iterator<Item = &Call> {
+    index.calls.iter().filter(move |c| c.to == file && c.from != file)
 }
 
 /// One file: what it declares, uses and is used by.
@@ -85,6 +124,11 @@ pub fn file(index: &Index, file: &str) -> Result<Value, String> {
         "symbols": list(symbols),
         "uses": list(index.uses(at).map(|e| format!("{}{} (line {})", index.name(e.to), names(e), e.line))),
         "used_by": list(index.used_by(at).map(|e| index.place(e))),
+        "calls": list(index.calls.iter().filter(|c| c.from == at && c.to != at).map(|c| {
+            let by = if c.by.is_empty() { "(outside of any symbol)" } else { &c.by };
+            format!("{}: {by} -> {} {}", c.line, index.name(c.to), c.name)
+        })),
+        "called_by": list(calls_from_others(index, at).map(|c| format!("{} -> {}", index.call(c), c.name))),
         "in_cycle": index.cycles.iter().any(|c| c.files.contains(&at)),
     }))
 }
@@ -157,6 +201,33 @@ mod tests {
         assert_eq!(path(&index, "pay.ts", "cart.ts").unwrap()["depends"], false);
         assert_eq!(find(&index, "vat")["symbols"], json!(["variable VAT pay.ts:2"]));
         assert_eq!(file(&index, "cart.ts").unwrap()["uses"], json!(["pay.ts {pay} (line 1)"]));
+    }
+
+    #[test]
+    fn says_who_calls_a_symbol_and_what_it_does_not_know() {
+        let index = Project::new(&[
+            (
+                "pay.py",
+                "class Till:\n    def add(self): pass\n    def go(self):\n        self.add()\ndef tax(): pass\n",
+            ),
+            ("cart.py", "from pay import Till, tax\ndef total():\n    tax()\n    Till()\n"),
+            ("main.py", "import cart\ncart.total()\n"),
+        ])
+        .index();
+        let tax = impact(&index, "pay.py", Some("tax")).unwrap();
+        assert_eq!(tax["callers"], json!(["cart.py:3 total"]));
+        assert_eq!(tax["transitive_callers"], json!(["main.py:2 (outside of any symbol) via total"]));
+        assert!(tax["callers_note"].as_str().is_some_and(|n| n.contains("does not mean")));
+        for name in ["add", "Till::add", "Till.add"] {
+            let add = impact(&index, "pay.py", Some(name)).unwrap();
+            assert_eq!((&add["symbol"], &add["callers"]), (&json!("Till.add"), &json!(["pay.py:4 Till.go"])));
+            assert_eq!((&add["direct_dependents"], &add["may_use_it"]), (&json!([]), &json!(["cart.py:1"])));
+        }
+        let all = impact(&index, "pay.py", None).unwrap();
+        assert_eq!(all["callers"], json!(["cart.py:3 total -> tax", "cart.py:4 total -> Till"]));
+        let cart = file(&index, "cart.py").unwrap();
+        assert_eq!(cart["calls"], json!(["3: total -> pay.py tax", "4: total -> pay.py Till"]));
+        assert_eq!(cart["called_by"], json!(["main.py:2 (outside of any symbol) -> total"]));
     }
 
     #[test]

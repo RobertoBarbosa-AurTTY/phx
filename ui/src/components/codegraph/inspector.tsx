@@ -1,5 +1,5 @@
-import { type ReactNode, useState } from "react";
-import { baseName, type Edge, type Impact, type Index, nameIn, type Scope } from "@/lib/codegraph";
+import { type ReactNode, useMemo, useState } from "react";
+import { baseName, callsOf, type Edge, type Impact, type Index, nameIn, type Scope } from "@/lib/codegraph";
 import { ROLE_COLOR } from "./drawing";
 import type { Target } from "./side";
 
@@ -19,13 +19,14 @@ export function Inspector({ index, scope, file, impact, reach, onPick, onSource,
   const most = (i: number) => scope.usedBy.get(i)?.length ?? 0;
   const usedBy = [...(scope.usedBy.get(file) ?? [])].sort((a, b) => most(b.from) - most(a.from));
   const uses = [...(scope.uses.get(file) ?? [])].sort((a, b) => a.line - b.line);
+  const calls = useMemo(() => callsOf(index, file), [index, file]);
   const cycle = scope.cycles.find((c) => c.files.includes(file));
   const tests = impact?.reached.filter((r) => index.files[r.file]!.role === "test") ?? [];
   const relation = (e: Edge, other: number) => <Row key={other} index={index} scope={scope} file={other} note={`${e.type_only ? "type " : ""}:${e.line}`} onPick={() => onPick(other)} onNote={() => onSource({ file: e.from, line: e.line })} />;
   return (
     <aside aria-label="Details" className="w-[340px] shrink-0 overflow-y-auto border-l border-line bg-panel p-4 text-xs max-md:hidden">
       <p className="text-[11px]" style={{ color: ROLE_COLOR[f.role] }}>
-        {f.role} · {f.problem ? <span className="text-yellow">partly read</span> : <span title="Every relation here is an import written in the code">verified</span>}
+        {f.role} · {f.problem ? <span className="text-yellow">partly read</span> : <span title="Every relation here is an import, a path or a call written in the code">verified</span>}
       </p>
       <h2 className="text-lg leading-7 font-bold break-words text-white">{baseName(f.path)}</h2>
       <p className="break-all text-dim">
@@ -62,6 +63,23 @@ export function Inspector({ index, scope, file, impact, reach, onPick, onSource,
           <Some key={`by${file}`} all={usedBy} first={7}>{(e) => relation(e, e.from)}</Some>
           <Title right={uses.length}>Uses</Title>
           <Some key={`uses${file}`} all={uses} first={6}>{(e) => relation(e, e.to)}</Some>
+          {calls.by.length > 0 && (
+            <>
+              <Title right={calls.by.length}>Called by</Title>
+              <Some key={`called${file}`} all={calls.by} first={6}>
+                {(c) => <Called key={`${c.from}:${c.by}:${c.name}:${c.line}`} from={c.by || baseName(index.files[c.from]!.path)} to={c.name} title={index.files[c.from]!.path} line={c.line} onPick={() => onPick(c.from)} onNote={() => onSource({ file: c.from, line: c.line })} />}
+              </Some>
+            </>
+          )}
+          {calls.to.length > 0 && (
+            <>
+              <Title right={calls.to.length}>Calls</Title>
+              <Some key={`calls${file}`} all={calls.to} first={6}>
+                {(c) => <Called key={`${c.to}:${c.by}:${c.name}:${c.line}`} from={c.by || baseName(f.path)} to={c.name} title={index.files[c.to]!.path} line={c.line} onPick={() => onPick(c.to)} onNote={() => onSource({ file, line: c.line })} />}
+              </Some>
+            </>
+          )}
+          {calls.by.length + calls.to.length > 0 && <p className="mt-1 text-[11px] text-dim">Calls through a value, as in x.name(), need its type and are not here.</p>}
           <Title right={f.symbols.length}>Symbols</Title>
           <Some key={`has${file}`} all={f.symbols} first={6}>
             {(s) => (
@@ -104,6 +122,18 @@ function Some<T>({ all, first, children }: { all: T[]; first: number; children: 
   );
 }
 
+/** One symbol calls another; a click goes to the other file. */
+const Called = ({ from, to, title, line, onPick, onNote }: { from: string; to: string; title: string; line: number; onPick: () => void; onNote: () => void }) => (
+  <div className="flex items-center py-0.5">
+    <button onClick={onPick} title={title} className="truncate text-left hover:text-white">
+      {from} <span className="text-dim">→</span> {to}
+    </button>
+    <button onClick={onNote} title="See the call" className="ml-auto pl-2 whitespace-nowrap text-dim hover:text-white">
+      :{line}
+    </button>
+  </div>
+);
+
 function Row({ index, scope, file, note, onPick, onNote }: { index: Index; scope: Scope; file: number; note?: string; onPick: () => void; onNote?: () => void }) {
   const f = index.files[file]!;
   return (
@@ -113,7 +143,7 @@ function Row({ index, scope, file, note, onPick, onNote }: { index: Index; scope
         {nameIn(scope, f).replace(/^components\//, "…/")}
       </button>
       {note && (
-        <button onClick={onNote} title="See the import" className="ml-auto pl-2 whitespace-nowrap text-dim hover:text-white">
+        <button onClick={onNote} title="See where" className="ml-auto pl-2 whitespace-nowrap text-dim hover:text-white">
           {note}
         </button>
       )}

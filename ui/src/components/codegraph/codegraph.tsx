@@ -56,7 +56,7 @@ function Project({ cwd, busy }: { cwd: string; busy: boolean }) {
   /** Another number makes the workspace anew, as when it was first opened. */
   const [visit, setVisit] = useState(0);
   if (!index) return <Middle>{error || "Reading the code…"}</Middle>;
-  if (!index.files.length) return <Middle>There is no TypeScript or JavaScript in this folder. The graph does not read other languages yet.</Middle>;
+  if (!index.files.length) return <Middle>There is no TypeScript, JavaScript, Python, Rust or Go in this folder. The graph does not read other languages.</Middle>;
   return <Workspace key={visit} cwd={cwd} index={index} error={error} reading={reading} onRead={() => void load()} onReset={() => (kept.forget(cwd), setVisit(visit + 1))} />;
 }
 
@@ -225,11 +225,11 @@ function Workspace({ cwd, index, error, reading, onRead, onReset }: { cwd: strin
         {view === "impact" && reach?.got && !reach.got.reached.length && <span>In green, what {name} uses: a change there may reach it.</span>}
         {view === "impact" && !!reach?.got?.reached.length && (
           <span>
-            Changing <b className="text-white">{name}</b> may reach {reach.got.reached.length} of {index.files.length} files. Each line is the shortest path of real imports.
+            Changing <b className="text-white">{name}</b> may reach {reach.got.reached.length} of {index.files.length} files. Each line is the shortest path of what the code names.
           </span>
         )}
         {view === "symbols" && <span>“maybe” imports the whole file (*): whether it uses the symbol is not checked</span>}
-        {view === "cycles" && <span>files that import each other, directly or through others</span>}
+        {view === "cycles" && <span>files that import each other, directly or through others; in Rust and Go this does no harm and is not looked for</span>}
         {view === "overview" && <span>counted in the code, without running it</span>}
       </footer>
       {source && <Source key={`${source.path}:${source.line}`} cwd={cwd} {...source} onClose={() => setSource(undefined)} />}
