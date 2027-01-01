@@ -139,6 +139,8 @@ impl Engine {
 
     /// `/resume`: those of the conversation in use, as many as may work.
     pub(crate) fn resume_command(&mut self, arg: &str) {
+        // A stop that came right before may not have been settled.
+        self.end_lost_agents();
         self.look_for_unfinished();
         let tab = self.tab();
         let here = self.watched.unfinished.iter().filter(|a| Some(&a.session) == tab.session_id.as_ref());

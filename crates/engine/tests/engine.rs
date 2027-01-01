@@ -632,8 +632,12 @@ fn a_stopped_agent_goes_on_with_a_command_and_never_because_the_model_wants() {
         // It works: a message to it is not a new agent.
         s.say("#poke").await;
         s.until("the end", |s| users(&home).len() == 4 && !s.busy() && s.now["tab"]["permission"].is_null()).await;
-        s.ask(json!({"do": "interrupt", "tab": s.tab()})).await;
-        s.say("/resume drop").await;
+        // Both at once: the engine takes them together, and the one just cut has to be known already.
+        let (stop, drop) = tokio::join!(
+            s.try_ask(json!({"do": "interrupt", "tab": s.tab()})),
+            s.try_ask(json!({"do": "submit", "tab": s.tab(), "text": "/resume drop"}))
+        );
+        assert!(stop.is_ok() && drop.is_ok());
         s.until("it is forgotten", |s| s.said("notice", "1 agent forgotten")).await;
         assert!(unfinished(&home).is_empty());
         s.phx.close().await;
