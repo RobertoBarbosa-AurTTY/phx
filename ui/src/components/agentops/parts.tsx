@@ -18,6 +18,7 @@ const LOOK: Record<Look, readonly [Parameters<typeof Icon>[0]["name"], string, s
   error: ["close", "text-red", "failed"],
   stopped: ["minus", "text-dim", "stopped"],
   lost: ["warning", "text-dim", "not followed"],
+  resumable: ["pause", "text-accent", "resumable"],
 };
 export const wordOf = (look: Look) => LOOK[look][2];
 export function State({ look, children }: { look: Look; children?: ReactNode }) {
@@ -42,7 +43,7 @@ export const WHY: Partial<Record<Role["standing"], string>> = {
 export const SIDE = "w-[380px] shrink-0 overflow-y-auto border-l border-line bg-panel p-5 text-[13px]";
 
 /** The color of what is said of a state. */
-export const TONE: Record<Look, string> = { running: "text-blue", waiting: "text-yellow", quiet: "text-yellow", ok: "text-green", error: "text-red", timeout: "text-red", pending: "text-dim", blocked: "text-dim", idle: "text-dim", off: "text-dim", deepseek: "text-dim", unconnected: "text-dim", stopped: "text-dim", lost: "text-dim" };
+export const TONE: Record<Look, string> = { running: "text-blue", waiting: "text-yellow", quiet: "text-yellow", ok: "text-green", error: "text-red", timeout: "text-red", pending: "text-dim", blocked: "text-dim", idle: "text-dim", off: "text-dim", deepseek: "text-dim", unconnected: "text-dim", stopped: "text-dim", lost: "text-dim", resumable: "text-accent" };
 
 type IconName = Parameters<typeof Icon>[0]["name"];
 const FACES = ["architect", "developer", "debugger", "tester", "reviewer", "researcher"] as const satisfies IconName[];

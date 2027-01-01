@@ -170,6 +170,7 @@ fn what_is_sent_meanwhile_waits_and_a_stop_holds_it() {
         s.until("it waits", |s| s.now["tab"]["queue"][0]["text"] == "two").await;
         s.ask(json!({"do": "interrupt", "tab": s.tab()})).await;
         s.until("the stop", |s| !s.busy() && s.now["tab"]["held"] == true).await;
+        assert!(s.said("notice", "you stopped the answer here"), "a stop is never silent");
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(users(&home), ["one #forever"]);
         s.ask(json!({"do": "resume", "tab": s.tab()})).await;
@@ -519,11 +520,123 @@ fn one_agent_is_stopped_and_the_conversation_goes_on() {
         s.ask(json!({"do": "stopagent", "id": "tester"})).await;
         s.until("its end", |s| s.now["app"]["agentEvents"].as_u64() > Some(10)).await;
         assert_eq!(agent_lines(&home)[10], "ended tester stopped");
+        assert!(unfinished(&home).is_empty(), "the user meant it to end");
         s.say("still there").await;
         s.until("the answer", |s| s.said("text", "answer: still there")).await;
         // The same program answered: stopping one did not end it.
         let log = std::fs::read_to_string(home.join("fake.log")).unwrap();
         assert_eq!(log.lines().filter(|l| l.contains("\"argv\"")).count(), 1);
+    });
+}
+
+/// The agents that phx keeps to go on with.
+fn unfinished(home: &Path) -> Vec<Value> {
+    let files = std::fs::read_dir(home.join(".local/state/phoenix-a/unfinished-agents"));
+    let mut all: Vec<Value> = files
+        .into_iter()
+        .flatten()
+        .map(|f| serde_json::from_slice(&std::fs::read(f.unwrap().path()).unwrap()).unwrap())
+        .collect();
+    all.sort_by_key(|a| a["id"].to_string());
+    all
+}
+
+#[test]
+fn an_agent_cut_by_closing_goes_on_when_the_user_says_so() {
+    sandboxed("an_agent_cut_by_closing_goes_on_when_the_user_says_so", |home| async move {
+        let work = home.join("work");
+        let mut s = Screen::open(Place::Window, &work);
+        s.say("#team mail a@b.com").await;
+        s.until("the first to end", |s| s.now["app"]["agentEvents"] == 10 && !s.busy()).await;
+        let kept = unfinished(&home);
+        assert!(kept.len() == 1 && kept[0]["id"] == "tester" && kept[0]["live"] == true, "{kept:?}");
+        s.phx.close().await;
+        let kept = unfinished(&home).remove(0);
+        assert!(kept["live"] == false && kept["doing"] == "Running tests" && kept["minutes"] == 30, "{kept}");
+        assert!(!kept.to_string().contains("a@b.com"));
+
+        // As if it had worked for 29 minutes, at a task of a list.
+        let folder = home.join(".local/state/phoenix-a/unfinished-agents");
+        let mut long = kept.clone();
+        long["worked_ms"] = json!(29 * 60_000);
+        long["tasks"] =
+            json!([{"id": "1", "content": "test it", "status": "in_progress", "needs": [], "owner": "tester"}]);
+        std::fs::write(folder.join("tester.json"), long.to_string()).unwrap();
+        // And more agents than may work, and one that Claude Code did not keep.
+        let session = kept["session"].as_str().unwrap();
+        let project = work.to_string_lossy().replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        let agents = home.join(".claude/projects").join(project).join(session).join("subagents");
+        for id in ["b", "c", "d", "lost"] {
+            let mut more = kept.clone();
+            more["id"] = json!(id);
+            more["provider"] = json!(if id == "d" { "deepseek" } else { "claude" });
+            std::fs::write(folder.join(format!("{id}.json")), more.to_string()).unwrap();
+            if id != "lost" {
+                std::fs::write(agents.join(format!("agent-{id}.jsonl")), "").unwrap();
+            }
+        }
+
+        let mut s = Screen::open(Place::Window, &work);
+        s.until("who can go on", |s| s.said("notice", "4 agents cut short, and can go on: ")).await;
+        assert_eq!(s.phx.agent_events().await.unfinished.len(), 4);
+        assert_eq!(users(&home).len(), 1, "nothing goes on by itself");
+        let resume = |ids: &[&str]| json!({"do": "resumeagents", "ids": ids});
+        let why = s.try_ask(resume(&["tester", "b", "c", "d"])).await.unwrap_err();
+        assert!(why.contains("At most 3"), "{why}");
+        assert!(s.try_ask(resume(&["d"])).await.unwrap_err().contains("worked with deepseek"));
+        assert!(s.try_ask(resume(&["lost"])).await.is_err());
+        s.ask(json!({"do": "dropagents", "ids": ["b", "c", "d"]})).await;
+        assert_eq!(unfinished(&home).len(), 1);
+
+        s.ask(resume(&["tester"])).await;
+        assert!(s.try_ask(resume(&["tester"])).await.is_err(), "it was asked already");
+        s.until("the end of the message", |s| s.said("text", "went on: tester allow") && !s.busy()).await;
+        assert!(s.said("user", "▶ Resume tester (work of tester)"));
+        assert_eq!(s.now["tab"]["tasks"][0]["content"], "test it");
+        let seen = s.phx.agent_events().await;
+        assert!(seen.unfinished.is_empty() && seen.current[0].live == ["tester"], "{:?}", seen.current);
+        // The same request, with who it was: no other run, and the time goes on.
+        let events = serde_json::to_value(&seen.events).unwrap();
+        let of =
+            |kind: &str| events.as_array().unwrap().iter().filter(|e| e["kind"] == kind).cloned().collect::<Vec<_>>();
+        let started = of("started").pop().unwrap();
+        assert!(of("run").len() == 1 && started["run"] == kept["run"] && started["name"] == "tester", "{started}");
+        let again = unfinished(&home).remove(0);
+        assert!(again["live"] == true && again["worked_ms"].as_u64() >= Some(29 * 60_000), "{again}");
+        s.say("#endteam").await;
+        s.until("its end", |s| s.blocks.iter().any(|b| b.to_string().contains("report of tester")) && !s.busy()).await;
+        assert!(unfinished(&home).is_empty(), "one that ended has nothing to go on with");
+        s.phx.close().await;
+    });
+}
+
+#[test]
+fn a_stopped_agent_goes_on_with_a_command_and_never_because_the_model_wants() {
+    sandboxed("a_stopped_agent_goes_on_with_a_command_and_never_because_the_model_wants", |home| async move {
+        let mut s = Screen::open(Place::Terminal, &home.join("work"));
+        s.say("/resume").await;
+        s.until("the answer", |s| s.said("notice", "no agent of this conversation was cut short")).await;
+        s.say("#team").await;
+        s.until("the first to end", |s| s.now["app"]["agentEvents"] == 10 && !s.busy()).await;
+        s.ask(json!({"do": "interrupt", "tab": s.tab()})).await;
+        s.until("who can go on", |s| s.said("notice", "1 agent cut short, and can go on: tester")).await;
+        s.say("#poke").await;
+        s.until("the question", |s| s.now["tab"]["permission"].is_object()).await;
+        assert!(s.now["tab"]["permission"].to_string().contains("SendMessage"));
+        let id = s.now["tab"]["permission"]["requestId"].clone();
+        s.ask(json!({"do": "permit", "tab": s.tab(), "requestId": id, "choice": "deny"})).await;
+        s.until("the end", |s| s.said("text", "went on: tester deny") && !s.busy()).await;
+        s.say("/resume").await;
+        s.until("it goes on", |s| s.said("text", "went on: tester allow") && !s.busy()).await;
+        assert_eq!(unfinished(&home)[0]["live"], true);
+        // It works: a message to it is not a new agent.
+        s.say("#poke").await;
+        s.until("the end", |s| users(&home).len() == 4 && !s.busy() && s.now["tab"]["permission"].is_null()).await;
+        s.ask(json!({"do": "interrupt", "tab": s.tab()})).await;
+        s.say("/resume drop").await;
+        s.until("it is forgotten", |s| s.said("notice", "1 agent forgotten")).await;
+        assert!(unfinished(&home).is_empty());
+        s.phx.close().await;
     });
 }
 

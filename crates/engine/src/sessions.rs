@@ -14,7 +14,7 @@ use phx_domain::memory::{Memory, Turn as Remembered};
 use phx_domain::reply::with_reply;
 use phx_domain::session::*;
 use phx_domain::state::{Agent, Block, Mode, Queued, SENT_BACK, Snapshot, Tab, Tone};
-use phx_domain::tab::{Gathered, Sent};
+use phx_domain::tab::{Gathered, STOPPED, Sent};
 use phx_domain::{conversations, edits, model, redact, roll, team, work};
 use phx_models::choices::{self, claude_name};
 use phx_models::{deepseek, free, grok, keys::Key};
@@ -427,6 +427,10 @@ impl Engine {
     pub(crate) fn interrupt(&mut self, i: usize) {
         self.delivery_interrupted(i);
         self.answer_ended(i, AgentEnd::Stopped, None);
+        // Said in the conversation: an answer that only ends looks like one that broke.
+        if self.tabs[i].busy && !self.tabs[i].said_stopped() {
+            self.tabs[i].notice(STOPPED, Tone::Info);
+        }
         self.tabs[i].hold(true);
         if self.tabs[i].running_agents().next().is_some() {
             // Agents ignore an interrupt and would go on spending: ending the process is what stops them at once.
@@ -510,6 +514,13 @@ impl Engine {
             && let Some(message) = self.hold_agent(i, tool, input)
         {
             let decision = Decision::Deny { message };
+            return self.order(i, ToSession::Respond { request_id: request_id.clone(), decision });
+        }
+        if let SessionEvent::Permission { request_id, tool, input, .. } = &event
+            && tool == crate::unfinished::SEND
+            && self.may_go_on(i, input)
+        {
+            let decision = Decision::Allow { input: input.clone() };
             return self.order(i, ToSession::Respond { request_id: request_id.clone(), decision });
         }
         let Some(running) = self.sessions.all.get(id) else { return };

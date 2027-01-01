@@ -46,6 +46,11 @@ export function PanZoom({ width, height, bottom, right = 0, top = 0, label, plai
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
   }, [zoomAt]);
+  /** Back to the middle, all in sight; from here it fits by itself again. */
+  const center = () => {
+    moved.current = false;
+    fit();
+  };
   const step = (factor: number) => zoomAt(factor, box.current!.clientWidth / 2, box.current!.clientHeight / 2);
 
   const down = (e: PointerEvent<HTMLDivElement>) => {
@@ -71,6 +76,7 @@ export function PanZoom({ width, height, bottom, right = 0, top = 0, label, plai
         }}
         onPointerUp={() => (start.current = undefined)}
         onPointerCancel={() => (start.current = undefined)}
+        onDoubleClick={(e) => !(e.target as Element).closest("button") && center()}
       >
         <div className="absolute top-0 left-0 origin-top-left" style={{ width, height, transform: `translate(${view.x}px, ${view.y}px) scale(${view.k})` }}>
           {children}
@@ -80,11 +86,12 @@ export function PanZoom({ width, height, bottom, right = 0, top = 0, label, plai
         <button onClick={() => step(1 / 1.25)} aria-label="Zoom out" title="Zoom out" className={TOOL}>
           <Icon name="minus" className="size-3.5" />
         </button>
-        <button onClick={() => ((moved.current = false), fit())} aria-label={`Zoom ${Math.round(view.k * 100)}%: show all`} title="Show all" className={TOOL}>
-          {Math.round(view.k * 100)}%
-        </button>
+        <span className="min-w-10 text-center text-xs text-dim tabular-nums">{Math.round(view.k * 100)}%</span>
         <button onClick={() => step(1.25)} aria-label="Zoom in" title="Zoom in" className={TOOL}>
           <Icon name="plus" className="size-3.5" />
+        </button>
+        <button onClick={center} aria-label="Center" title="Center (or double-click the background)" className={TOOL}>
+          <Icon name="expand" className="size-3.5" />
         </button>
       </div>
     </>

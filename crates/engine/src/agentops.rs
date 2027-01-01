@@ -1,5 +1,5 @@
-//! Watches the agents of every tab and writes down what they do (`phx_domain::agentops`). It only looks: it starts, changes
-//! and stops nothing. An agent is one Claude Code started, or a piece of work handed to DeepSeek.
+//! Watches the agents of every tab and writes down what they do (`phx_domain::agentops`). It starts and
+//! changes nothing, and stops only what is past its time. An agent is one Claude Code started, or a piece of work handed to DeepSeek.
 use crate::{Engine, Refused};
 use chrono::Utc;
 use phx_base::{format::now_ms, paths};
@@ -9,6 +9,7 @@ use phx_domain::session::{AgentEnd, Content, Input, ModelTokens, SessionEvent, T
 use phx_domain::state::{Tab, Task, ToolStatus};
 use phx_domain::tasks::{self, MAX_ATTEMPTS};
 use phx_domain::team::{self, Role};
+use phx_domain::unfinished::{self, Unfinished};
 use phx_models::choices::claude_name;
 use phx_models::deepseek;
 use serde::Serialize;
@@ -24,28 +25,44 @@ pub(crate) struct Watched {
     /// The last run of each tab.
     runs: HashMap<String, String>,
     /// Executions that did not end.
-    live: HashMap<String, Live>,
+    pub live: HashMap<String, Live>,
     /// The tasks of each tab as they were written down, and in which run.
     tasks: HashMap<String, (String, Vec<Task>)>,
     /// How many times agents failed at a task, by run and number: a new message of the user starts over.
-    failed: HashMap<(String, String), u32>,
+    pub failed: HashMap<(String, String), u32>,
     /// Tabs whose conversation is answering, as it was written down.
     answering: HashSet<String>,
     /// The agents already written down; read from the file at the first need.
     registered: Option<HashSet<String>>,
+    /// Agents that were cut short and can go on.
+    pub unfinished: Vec<Unfinished>,
+    /// Those the user asked to go on that did not start yet, and their tabs.
+    pub asked: HashMap<String, String>,
+    /// By tab, a message that goes on with an earlier run, and that run.
+    pub goes_on: HashMap<String, (String, String)>,
     pub count: u64,
 }
 
-struct Live {
-    tab: String,
-    run: String,
+pub(crate) struct Live {
+    pub tab: String,
+    pub run: String,
     /// The number of the task it is for.
     task: Option<String>,
-    worked: Duration,
+    pub worked: Duration,
     /// In minutes; none for one that is not of the team.
     limit: Option<u32>,
     /// phx is stopping it for its time.
     late: bool,
+    /// The user, phx or the conversation wanted it to end.
+    ended: bool,
+    /// What is written, to go on with it another time; none for work handed to DeepSeek.
+    pub kept: Option<Unfinished>,
+}
+
+impl Live {
+    pub fn run_and_task(&self) -> Option<(String, String)> {
+        Some((self.run.clone(), self.task.clone()?))
+    }
 }
 
 /// The run a tab is in, and which of its agents did not end.
@@ -60,14 +77,17 @@ pub struct Current {
 pub struct AgentEvents {
     pub events: Vec<Event>,
     pub current: Vec<Current>,
+    /// Those that were cut short and can go on.
+    pub unfinished: Vec<Unfinished>,
     /// The fixed agents, as their files say now.
     pub team: Vec<Role>,
 }
 
 impl Watched {
     pub fn current(&self) -> Vec<Current> {
-        let live = |run: &str| self.live.iter().filter(|(_, l)| l.run == run).map(|(id, _)| id.clone()).collect();
-        self.runs.iter().map(|(tab, run)| Current { tab: tab.clone(), run: run.clone(), live: live(run) }).collect()
+        // Also those of a run before the last one: they go on while the conversation answers something else.
+        let live = |tab: &str| self.live.iter().filter(|(_, l)| l.tab == tab).map(|(id, _)| id.clone()).collect();
+        self.runs.iter().map(|(tab, run)| Current { tab: tab.clone(), run: run.clone(), live: live(tab) }).collect()
     }
 }
 
@@ -95,7 +115,7 @@ fn doing(tool: &str, input: &Input, cwd: &Path) -> String {
     on.map_or_else(|| tool.into(), |on| format!("{tool} · {on}"))
 }
 
-fn provider(model: &str) -> &'static str {
+pub(crate) fn provider(model: &str) -> &'static str {
     if model::is_deepseek(model) {
         "deepseek"
     } else if model::is_free(model) {
@@ -184,6 +204,12 @@ impl Engine {
         let turn = self.sessions.turns.get(&tab.id);
         let last = self.watched.runs.get(&tab.id);
         // A turn the program starts by itself goes on with what was asked before.
+        let again = self.watched.goes_on.get(&tab.id).filter(|(shown, _)| turn.is_some_and(|t| t.prompt == *shown));
+        if let Some((_, run)) = again.cloned() {
+            // The same request, which is already written down.
+            self.watched.runs.insert(tab.id.clone(), run.clone());
+            return run;
+        }
         let run = turn.map(|t| t.uuid.clone()).or_else(|| last.cloned()).unwrap_or_else(|| tab.id.clone());
         if last != Some(&run) {
             let title = turn.map(|t| t.prompt.clone()).unwrap_or_default();
@@ -200,7 +226,14 @@ impl Engine {
     }
 
     fn agent_started(&mut self, i: usize, id: &str, what: What) {
-        let run = self.run_of(i);
+        let now = self.run_of(i);
+        // One that was cut goes on where it was: in its request, and with the time it already worked.
+        let cut = unfinished::get(id);
+        let worked = cut.as_ref().map_or(Duration::ZERO, |a| Duration::from_millis(a.worked_ms));
+        let failed = cut.as_ref().map_or(0, |a| a.failed);
+        let run = cut.map_or(now, |a| a.run);
+        self.watched.asked.remove(id);
+        self.watched.unfinished.retain(|a| a.id != id);
         let (task, limit) = match &what {
             What::Started { task_number, name, .. } => {
                 (task_number.clone(), team::load().into_iter().find(|r| r.id == *name).map(|r| r.minutes))
@@ -208,12 +241,18 @@ impl Engine {
             _ => (None, None),
         };
         let tab = self.tabs[i].id.clone();
-        let live = Live { tab, run: run.clone(), task, worked: Duration::ZERO, limit, late: false };
+        let live = Live { tab, run: run.clone(), task, worked, limit, late: false, ended: false, kept: None };
+        if let Some(key) = live.run_and_task().filter(|_| failed > 0) {
+            let known = self.watched.failed.entry(key).or_default();
+            *known = failed.max(*known);
+        }
         self.watched.live.insert(id.into(), live);
         self.agent_event(i, run, id, what);
     }
 
     fn agent_ended(&mut self, i: usize, id: &str, status: AgentEnd, report: Option<String>) {
+        let meant = self.watched.live.get(id).is_some_and(|l| l.ended);
+        self.part_with_agent(id, status == AgentEnd::Stopped && !meant);
         let Some(live) = self.watched.live.remove(id) else { return };
         // It may have ended by itself just before.
         let limit = live.limit.filter(|_| live.late && status == AgentEnd::Stopped);
@@ -221,10 +260,14 @@ impl Engine {
             *self.watched.failed.entry((live.run.clone(), task)).or_default() += 1;
         }
         self.agent_event(i, live.run, id, What::Ended { status, limit, report });
+        self.look_for_unfinished();
     }
 
     /// Why an agent the model wants to start may not, for the model; it is written down too.
     pub(crate) fn hold_agent(&mut self, i: usize, tool: &str, input: &Input) -> Option<String> {
+        if tool == crate::unfinished::SEND {
+            return self.hold_message(i, input);
+        }
         if !["Agent", "Task"].contains(&tool) {
             return None;
         }
@@ -245,6 +288,9 @@ impl Engine {
             return Err("work handed to DeepSeek stops only with the whole answer".into());
         }
         self.order(at, ToSession::StopAgent { id: id.into() });
+        if let Some(live) = self.watched.live.get_mut(id) {
+            live.ended = true;
+        }
         Ok(())
     }
 
@@ -322,6 +368,9 @@ impl Engine {
                 self.answer_ended(i, status, text.clone().filter(|_| *is_error));
             }
             SessionEvent::AgentStarted { id, name, task, .. } => {
+                // One that goes on is who it was, also when the program does not say it again.
+                let cut = unfinished::get(id);
+                let (name, task) = cut.as_ref().map_or((name, task), |a| (&a.name, &a.task));
                 let own = self.tabs[i].model_name().to_string();
                 let role = team::load().into_iter().find(|r| r.id == *name);
                 let model = agent_model(&own, role.as_ref());
@@ -333,8 +382,12 @@ impl Engine {
                     model,
                 };
                 self.agent_started(i, id, what);
+                self.keep_agent(i, id, name, task);
             }
             SessionEvent::AgentProgress { id, doing, actions, tokens } => {
+                if let Some(kept) = self.watched.live.get_mut(id).and_then(|l| l.kept.as_mut()) {
+                    (kept.doing, kept.actions) = (doing.clone(), *actions);
+                }
                 self.live_event(i, id, What::Action { doing: doing.clone(), actions: *actions, tokens: *tokens });
             }
             SessionEvent::AgentEnded { id, status, report, tokens } => {
@@ -349,6 +402,10 @@ impl Engine {
             SessionEvent::Assistant { content, .. } => {
                 for part in content {
                     let Content::ToolUse { id, name, input } = part else { continue };
+                    let stopped = input.get("task_id").and_then(|v| v.as_str()).filter(|_| name == "TaskStop");
+                    if let Some(live) = stopped.and_then(|id| self.watched.live.get_mut(id)) {
+                        live.ended = true;
+                    }
                     if self.watched.live.contains_key(id) {
                         continue;
                     }
@@ -404,6 +461,7 @@ impl Engine {
             self.answer_ended(i, AgentEnd::Stopped, None);
         }
         let open: Vec<String> = self.tabs.iter().map(|t| t.id.clone()).collect();
+        self.watched.goes_on.retain(|tab, _| open.contains(tab));
         self.watched.runs.retain(|tab, _| open.contains(tab));
         self.watched.answering.retain(|tab| open.contains(tab));
         self.watched.tasks.retain(|tab, _| open.contains(tab));
@@ -473,6 +531,8 @@ mod tests {
             worked: Duration::ZERO,
             limit,
             late: false,
+            ended: false,
+            kept: None,
         };
         let mut live = HashMap::from([
             ("a".into(), one("t", Some(1))),

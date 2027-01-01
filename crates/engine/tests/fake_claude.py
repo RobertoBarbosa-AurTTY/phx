@@ -10,6 +10,8 @@ Each user message gets one streamed answer. Markers in the message pick the beha
 A user message sent during a turn waits; cancel_async_message drops it.
   #team     start two agents in the background: one ends in the turn, the other goes on after it
   #endteam  that other one ends
+  #poke     send a message to that other one, which starts it again if phx lets it
+What phx sends to go on with agents that were cut short is obeyed: a message to each of them.
   #plan     two tasks, the second waits for the first; an agent for the second is tried before and after the first is done
   #work     does what the test wrote in ~/turns.json: calls, files, tasks and words, one entry for each turn; and so does what
             phx sends back from the check of a work
@@ -217,9 +219,21 @@ def run_turn(msg):
             task = {"type": "system", "task_id": name, "tool_use_id": "toolu_" + name}
             out({**task, "subtype": "task_started", "task_type": "local_agent", "subagent_type": name, "description": "work of " + name, "is_backgrounded": True})
             out({**task, "subtype": "task_progress", "description": doing, "last_tool_name": "Read", "usage": {"tool_uses": 1}})
+            kept = os.path.join(transcript_dir, sid, "subagents")
+            os.makedirs(kept, exist_ok=True)
+            open(os.path.join(kept, "agent-%s.jsonl" % name), "w").close()
     if "#team" in text or "#endteam" in text:
         done = "reader" if "#team" in text else "tester"
         out({"type": "system", "subtype": "task_notification", "task_id": done, "status": "completed", "summary": "report of " + done})
+    if text.startswith("[phx · resume agents]") or "#poke" in text:
+        said = []
+        for name in re.findall(r'^- to: "([^"]+)"', text, flags=re.M) or ["tester"]:
+            decision = ask_permission(tool="SendMessage", given={"to": name, "message": "go on"})
+            if decision == "allow":
+                # The real one may not say again who it is.
+                out({"type": "system", "subtype": "task_started", "task_id": name, "task_type": "local_agent", "is_backgrounded": True})
+            said.append("%s %s" % (name, decision))
+        return finish("went on: " + ", ".join(said))
     if "#plan" in text:
         def use(name, given, answer):
             tool_id = "toolu_" + uuid.uuid4().hex[:12]

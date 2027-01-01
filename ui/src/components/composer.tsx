@@ -300,7 +300,7 @@ export function Composer({ draft, onChange, onSend, onStop, onToggleMode, onProb
           </button>
           {/* Always there while it answers, so that one click stops it, whatever is written. */}
           {(busy || agents) && (
-            <button onClick={onStop} aria-label="Stop the answer" title="Stop (Esc)" className="ml-1 rounded bg-selected p-1.5 text-red hover:bg-line">
+            <button onClick={onStop} aria-label="Stop the answer" title="Stop (Esc twice)" className="ml-1 rounded bg-selected p-1.5 text-red hover:bg-line">
               <Icon name="stop" />
             </button>
           )}

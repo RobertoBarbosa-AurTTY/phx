@@ -18,7 +18,12 @@ step "esc stops the answer"
 say "#forever"
 see "word20"
 keys Escape
+see "again to stop the answer"
+if grep -qF '"control": "interrupt"' "$home/fake.log"; then echo "one esc stopped it"; exit 1; fi
+keys Escape
 heard '"control": "interrupt"'
+
+see "you stopped the answer here"
 
 step "permission: denied, allowed, and a push that always asks"
 say "#perm no"
@@ -59,7 +64,10 @@ heard '11\n12'
 step "closing and opening brings the conversation back"
 keys C-q
 see "ended 0"
+# It answers before it is gone, and a session asked for meanwhile dies with it.
+server="$(mux display-message -p '#{pid}')"
 mux kill-server
+timeout 10 tail --pid="$server" -f /dev/null
 open
 see "12 lines"
 say "go on"

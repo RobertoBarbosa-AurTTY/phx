@@ -96,9 +96,11 @@ interface PartProps {
   now: number;
   /** None: this agent cannot be stopped alone. */
   onStop?: () => void;
+  /** Goes on with an agent that was cut short, or forgets it. */
+  onCut: (what: "resumeagents" | "dropagents", id: string) => void;
 }
 /** A part of the request, with who works on it, what it waits for and what waits for it. */
-export function PartDetails({ part, parts, active, members, now, onStop }: PartProps) {
+export function PartDetails({ part, parts, active, members, now, onStop, onCut }: PartProps) {
   const last = part.agents.at(-1);
   const id = last?.name ?? part.owner;
   const who = members.find((m) => m.id === id);
@@ -111,8 +113,13 @@ export function PartDetails({ part, parts, active, members, now, onStop }: PartP
       Stop
     </button>
   );
+  const resume = last?.cut && (
+    <button onClick={() => onCut("resumeagents", last.id)} title="Its conversation opens, and the agent goes on from where it was" className="rounded-lg bg-accent px-3 py-1 text-xs font-bold text-bg hover:brightness-110">
+      Resume
+    </button>
+  );
   return (
-    <Card icon={faceOf(id)} name={who?.name ?? id ?? "Nobody yet"} under={last ? `${last.model ?? "model not reported"} · ${last.provider}` : (who?.role?.model ?? "no agent took it")} action={stop}>
+    <Card icon={faceOf(id)} name={who?.name ?? id ?? "Nobody yet"} under={last ? `${last.model ?? "model not reported"} · ${last.provider}` : (who?.role?.model ?? "no agent took it")} action={stop || resume}>
       <p className="mt-4 break-words text-white">
         {part.number && `#${part.number} `}
         {part.title}
@@ -120,6 +127,15 @@ export function PartDetails({ part, parts, active, members, now, onStop }: PartP
       <Doing look={look}>{text}</Doing>
       {look === "blocked" && <Note>{reasonOf(part, parts, active, now)}</Note>}
       {look === "quiet" && <Note>No new action for 90 s. It may be a long test or a stall.</Note>}
+      {last?.cut && (
+        <Note>
+          It was cut short, by closing phx or stopping its conversation. It goes on with all that it knew
+          {last.cut.minutes ? `, and with ${Math.max(0, last.cut.minutes - Math.floor(last.cut.worked_ms / 60_000))} of its ${last.cut.minutes} min left` : ""}.{" "}
+          <button onClick={() => onCut("dropagents", last.id)} className="text-dim underline hover:text-text">
+            Forget it
+          </button>
+        </Note>
+      )}
       {look === "lost" && <Note>It never said it ended, and this window is not the one that started it.</Note>}
       {part.held && <Note>phx did not let an agent start: {part.held}</Note>}
       {last && <Work a={last} now={now} />}

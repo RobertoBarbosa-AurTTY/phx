@@ -25,11 +25,11 @@ export function AgentOpsPage() {
   return <PageFrame current="/agentops">{state ? <Watch state={state} ask={ask} /> : <Middle>{down ?? ""}</Middle>}</PageFrame>;
 }
 
-const BAR: Partial<Record<Look, string>> = { ok: "bg-green", running: "bg-blue", quiet: "bg-yellow", waiting: "bg-yellow", error: "bg-red", timeout: "bg-red" };
+const BAR: Partial<Record<Look, string>> = { ok: "bg-green", resumable: "bg-accent", running: "bg-blue", quiet: "bg-yellow", waiting: "bg-yellow", error: "bg-red", timeout: "bg-red" };
 const titleOf = (r: Run) => r.title || "Started by itself";
 
 /** How the request goes, in one line. */
-function Summary({ run, looks, tasks, others }: { run: Run; looks: Look[]; /** Every part is a task of the list. */ tasks: boolean; /** Other requests at work. */ others: number }) {
+function Summary({ run, looks, tasks, others, elsewhere, onElsewhere }: { /** Agents of other requests that can go on. */ elsewhere: number; onElsewhere: () => void; run: Run; looks: Look[]; /** Every part is a task of the list. */ tasks: boolean; /** Other requests at work. */ others: number }) {
   const n = tally(looks);
   return (
     <p className="mt-2 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[13px]">
@@ -52,11 +52,17 @@ function Summary({ run, looks, tasks, others }: { run: Run; looks: Look[]; /** E
       {n.waiting > 0 && <span className="text-yellow">{n.waiting} waiting for you</span>}
       {n.failed > 0 && <span className="text-red">{n.failed} failed</span>}
       {n.next > 0 && <span className="text-dim">{n.next} up next</span>}
+      {n.resumable > 0 && <span className="text-accent">{n.resumable} resumable</span>}
       {n.stopped > 0 && <span className="text-dim">{n.stopped} stopped</span>}
       <span className="text-dim">
         {run.project} · {clock(run.startedAt)}
       </span>
       {others > 0 && <span className="text-blue">{others} other request{others === 1 ? "" : "s"} at work</span>}
+      {elsewhere > 0 && (
+        <button onClick={onElsewhere} title="Shows the request they are of" className="text-accent hover:underline">
+          {elsewhere} resumable in other requests
+        </button>
+      )}
     </p>
   );
 }
@@ -85,7 +91,7 @@ function Watch({ state, ask }: { state: EngineState; ask: (what: Ask) => Promise
   const lead = run && coordinator(run, tab);
   // Its answer may have ended while agents go on: the request did not.
   const leader = run && (active ? { ...run.lead, status: "running" as const, endedAt: undefined } : run.lead);
-  const picked = choice === undefined ? parts.find((p) => p.agents.some(isLive))?.id : (choice ?? undefined);
+  const picked = choice === undefined ? (parts.find((p) => p.agents.some(isLive)) ?? parts.find((p) => p.agents.at(-1)?.cut))?.id : (choice ?? undefined);
   const part = parts.find((p) => p.id === picked);
   const member = members.find((m) => picked === `@${m.id}`);
   const deepseek = run && active ? run.lead.provider === "deepseek" : onDeepSeek(state.tab.model);
@@ -93,6 +99,10 @@ function Watch({ state, ask }: { state: EngineState; ask: (what: Ask) => Promise
   const agent = part?.agents.at(-1);
   // Work handed to another program runs inside a tool of the conversation: only the whole answer stops it.
   const stop = agent && agent.provider === run?.lead.provider ? () => void ask({ do: "stopagent", id: agent.id }).then(setRefused) : undefined;
+  const cut = (of: Run) => of.agents.filter((a) => a.cut);
+  const paused = run ? cut(run) : [];
+  const elsewhere = runs.filter((r) => r !== run && cut(r).length);
+  const onCut = (what: "resumeagents" | "dropagents", ids: string[]) => void ask({ do: what, ids }).then(setRefused);
   const answer = tab && (() => void (at === open ? Promise.resolve(undefined) : ask({ do: "action", id: `tab:${at}` })).then((no) => (no ? setRefused(no) : push("/"))));
   const none = <Middle>Nothing was asked yet. Send a message in the chat, and it shows here.</Middle>;
   return (
@@ -110,13 +120,13 @@ function Watch({ state, ask }: { state: EngineState; ask: (what: Ask) => Promise
                 <select value={run.id} onChange={(e) => (setChosen(e.target.value === runs[0]!.id ? undefined : e.target.value), setChoice(undefined))} aria-label="Request" title="Choose another request" className="absolute inset-0 w-full cursor-pointer text-[13px] opacity-0">
                   {runs.map((r) => (
                     <option key={r.id} value={r.id}>
-                      {working.includes(r) ? "▶ " : ""}
+                      {working.includes(r) ? "▶ " : cut(r).length ? "⏸ " : ""}
                       {new Date(r.startedAt).toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit" })} {clock(r.startedAt)} · {r.project} · {titleOf(r).slice(0, 80)}
                     </option>
                   ))}
                 </select>
               </h1>
-              <Summary run={run} looks={parts.map((p) => lineOf(p, parts, active, now).look)} tasks={parts.every((p) => p.number)} others={working.filter((r) => r !== run).length} />
+              <Summary run={run} looks={parts.map((p) => lineOf(p, parts, active, now).look)} tasks={parts.every((p) => p.number)} others={working.filter((r) => r !== run).length} elsewhere={elsewhere.flatMap(cut).length} onElsewhere={() => (setChosen(elsewhere[0]!.id), setChoice(undefined))} />
             </>
           ) : (
             <>
@@ -133,6 +143,12 @@ function Watch({ state, ask }: { state: EngineState; ask: (what: Ask) => Promise
             </button>
           ))}
         </nav>
+        {/* The engine says no to more than may work. */}
+        {paused.length > 1 && (
+          <button onClick={() => onCut("resumeagents", paused.slice(0, 3).map((a) => a.id))} title="Their conversation opens, and each goes on from where it was. At most 3 work at the same time" className="shrink-0 rounded-lg bg-accent px-3 py-1.5 text-xs font-bold text-bg hover:brightness-110">
+            Resume {Math.min(3, paused.length)} agents
+          </button>
+        )}
         {/* phx stops only the tab in use. */}
         {active && tab?.id === state.tab.id ? (
           <button onClick={() => void ask({ do: "interrupt", tab: tab.id }).then(setRefused)} title="Ends the answer and every agent of this conversation" className="shrink-0 rounded-lg border border-line px-3 py-1.5 text-xs text-red hover:bg-selected">
@@ -150,7 +166,7 @@ function Watch({ state, ask }: { state: EngineState; ask: (what: Ask) => Promise
         {view === "now" && (
           <>
             {leader && lead && picked === LEAD && <LeadDetails a={leader} seen={lead} now={now} />}
-            {part && <PartDetails part={part} parts={parts} active={active} members={members} now={now} onStop={stop} />}
+            {part && <PartDetails part={part} parts={parts} active={active} members={members} now={now} onStop={stop} onCut={(what, id) => onCut(what, [id])} />}
             {member?.role && <MemberDetails m={member} reach={inReach(member.role, deepseek)} now={now} />}
           </>
         )}

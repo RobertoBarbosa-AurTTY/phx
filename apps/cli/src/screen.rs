@@ -260,7 +260,9 @@ impl Screen {
             _ if compose.aside => "side question · dropped when back in context".into(),
             _ => format!("ask {who} something…"),
         };
-        let esc = if app.editing().is_some() && !tab.busy {
+        let esc = if app.stopping() {
+            "again to stop the answer"
+        } else if app.editing().is_some() && !tab.busy {
             "cancel the edit"
         } else if compose.reply.is_some() {
             "drop the reply"

@@ -8,18 +8,29 @@
 .agentops-light {
   background: radial-gradient(closest-side, rgb(217 119 87 / 0.2), rgb(217 119 87 / 0.07) 35%, transparent);
 }
-/* In steps: a line drawn again 60 times in a second costs more than it shows. */
-.agentops-flow {
-  stroke-dasharray: 3 9;
-  animation: agentops-flow 1.2s steps(12) infinite;
+/* A disk lit from above; its ring is drawn apart (Ring). */
+.agentops-disk {
+  background: radial-gradient(circle at 50% 10%, #262c3e, #10131c 95%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.16),
+    0 6px 14px rgb(0 0 0 / 0.5);
 }
-@keyframes agentops-flow {
+.agentops-lead {
+  background: radial-gradient(circle at 50% 8%, #5a3124, #1b1213 95%);
+}
+/* The spark that runs to who works. In steps: a line drawn again 60 times in a second costs more than it shows. */
+.agentops-spark {
+  animation: agentops-spark 2.2s steps(44) infinite;
+}
+@keyframes agentops-spark {
+  from {
+    stroke-dashoffset: 10;
+  }
   to {
-    stroke-dashoffset: -12;
+    stroke-dashoffset: -100;
   }
 }
 .agentops-turn {
-  border-top-color: #c3d3ff;
   animation: agentops-turn 2.4s linear infinite;
 }
 @keyframes agentops-turn {

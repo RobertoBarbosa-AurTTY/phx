@@ -47,7 +47,7 @@ pub fn prompt(name: &str, title: &str, secret: bool, error: Option<&str>, look: 
 const KEYS: [(&str, &str); 29] = [
     ("⏎", "send"),
     ("⇧⏎ / alt+⏎", "new line"),
-    ("esc / ^c", "cancel answer"),
+    ("esc esc / ^c", "stop the answer"),
     ("tab", "focus input → sidebar → chat"),
     ("⇧tab", "AGENT / CHAT mode"),
     ("↑ ↓", "history (input) · navigate (chat)"),

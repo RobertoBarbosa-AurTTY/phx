@@ -26,7 +26,7 @@ use phx_pages::library::{self, Book};
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
 
 /// What to do with the result of work that ran apart.
@@ -61,6 +61,9 @@ pub struct Suggest {
     dismissed: Option<usize>,
 }
 
+/// How long the second esc has to stop the answer.
+const ESC_AGAIN: Duration = Duration::from_secs(3);
+
 pub struct App {
     pub engine: Handle,
     later: UnboundedSender<Later>,
@@ -72,6 +75,8 @@ pub struct App {
     pub focus: Focus,
     pub tick: usize,
     pub quit: bool,
+    /// When esc was pressed during an answer, and in which tab.
+    esc_at: Option<(Instant, String)>,
     /// Starts again after leaving.
     pub restart: bool,
     /// Neovim, with this file (or none), is to be opened.
@@ -131,6 +136,7 @@ impl App {
             focus: Focus::Input,
             tick: 0,
             quit: false,
+            esc_at: None,
             restart: false,
             nvim: None,
             lock: None,
@@ -835,6 +841,22 @@ impl App {
             let (tab, request_id) = (self.state.tab.id.clone(), p.request_id.clone());
             self.engine.tell(Ask::Permit { tab, request_id, choice, edited: None, answers: None });
         }
+    }
+
+    /// The first esc only asks: one pressed by accident must not cost the answer.
+    pub fn esc_stops(&mut self) {
+        if self.stopping() {
+            self.esc_at = None;
+            self.interrupt();
+        } else {
+            self.esc_at = Some((Instant::now(), self.state.tab.id.clone()));
+        }
+    }
+
+    /// Esc was just pressed in this tab, and the next one stops the answer.
+    pub fn stopping(&self) -> bool {
+        self.working()
+            && self.esc_at.as_ref().is_some_and(|(at, tab)| at.elapsed() < ESC_AGAIN && *tab == self.state.tab.id)
     }
 
     pub fn interrupt(&self) {
