@@ -12,7 +12,7 @@ engine in Rust. It is the Rust version of `phoenix-a` (TypeScript) and reads and
 | `crates/usage` | what was spent: usage, trace, dashboard, delegations | base, domain, models |
 | `crates/models` | the backends (DeepSeek, SandBase, Grok), the local proxy, delegated work, radar | base, domain |
 | `crates/codegraph` | the graph of a project of TypeScript, JavaScript, Python, Rust or Go: files, symbols, imports, calls, cycles, what a change reaches | base |
-| `crates/trust` | CodeTrust: what changed since the last commit, checked by the tools of the project, and the verdict; at the end of a work, also the plan of the agent and the review | base, domain |
+| `crates/trust` | CodeTrust: what changed since the last commit, checked by the tools of the project (types and tests of TypeScript, JavaScript and Rust; any other language ends as not verified), and the verdict; at the end of a work, also the plan of the agent and the review | base, domain |
 | `crates/pages` | what the pages of the window read: books, maps, architecture, memories, voice | base, domain |
 | `crates/engine` | the state of the chat and what changes it; the contract with the screens; the MCP servers (`src/mcp`) | all above |
 | `apps/cli`, `apps/desktop` | terminal and window: they only draw and forward | all |
