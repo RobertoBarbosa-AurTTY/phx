@@ -62,7 +62,8 @@ When a change makes one of these documents or the README wrong, fix it in the sa
 
 - **One computer.** phx keeps its data here and shares it with no other machine or database. The only thing it looks for
   by itself is a newer release.
-- **Masking**: what goes out passes through `phx_domain::redact` first.
+- **Masking**: what goes out passes through `phx_domain::redact` first. What cannot, and everything else that leaves the computer, is in
+  the table of `docs/USING.md`: something new that goes out is a new line there.
 - **Permission**: what spends money, sends code out or changes the user's files asks first (`phx_domain::always_ask`).
   With `/autoapprove on` a reviewer answers for the user (`crates/engine/src/judge.rs`): what has a danger is never judged by
   DeepSeek, an answer that is not a clear yes is a no, and when nobody can judge, the user is asked.
@@ -72,8 +73,8 @@ When a change makes one of these documents or the README wrong, fix it in the sa
 - **Agents that were cut short** go on only when the user says so, within the limits they had. Of what they knew, phx keeps only
   the masked summary of `crates/domain/src/unfinished.rs`.
 - **Work projects**: code of a folder marked with `/work` never goes to DeepSeek.
-- **The open project is not trusted**: nothing of its folder is executed or obeyed by phx itself. The commands
-  that check a finished work run only after the user, or the reviewer of `/autoapprove`, allowed them, and again when one changes.
+- **The open project is not trusted**: nothing of its folder is executed or obeyed by phx itself. A flow that came with it waits on
+  its card until the user runs it. The commands that check a finished work run only after the user, or the reviewer of `/autoapprove`, allowed them, and again when one changes.
   They run isolated (`crates/trust/src/isolation.rs`), and when that is not possible they do not run: only the user turns it off.
 - **The window has no server**: no TCP port is opened, except the model proxy on 127.0.0.1, which asks for a token.
 - **Saved data** is written whole (`phx_base::files`) or appended (`phx_base::jsonl`), in the formats of the TypeScript version.

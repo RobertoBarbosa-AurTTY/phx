@@ -1,5 +1,5 @@
-//! Flows: what runs when a ticket changes, or by hand. A card asks first; then `$` steps run here, and the others go to the
-//! model, one turn at a time. What fails goes to the model to be fixed, and the flow can go on from there.
+//! Flows: what runs when a ticket changes, or by hand. A card asks first, unless the user started a flow of their own; then
+//! `$` steps run here, and the others go to the model, one turn at a time. What fails goes to the model to be fixed, and the flow can go on from there.
 use crate::Engine;
 use phx_base::{shell, text};
 use phx_domain::flows::{self, Flow, Trigger};
@@ -33,7 +33,7 @@ fn card(flow: &Flow, reason: String, ticket: Option<(u32, String)>) -> FlowBlock
     FlowBlock {
         id: next_id("b"),
         name: flow.name.clone(),
-        reason,
+        reason: if flow.project { format!("{reason} · from the files of this project") } else { reason },
         ticket,
         state: FlowState::Ask,
         steps: flow.steps.iter().map(step).collect(),
@@ -215,7 +215,8 @@ impl Engine {
         });
     }
 
-    /// By hand: it starts right away.
+    /// By hand: one of the user starts right away. One that came with the project waits on its card, with its steps in sight:
+    /// it may have the name of another, and nothing of the folder runs before the user saw it.
     pub(crate) fn run_flow_now(&mut self, flow: &Flow) {
         if !flow.runnable() {
             let why = if flow.trigger == Trigger::Always {
@@ -231,6 +232,8 @@ impl Engine {
         let card = card(flow, "manual".into(), None);
         let id = card.id.clone();
         self.tab_mut().push(Block::Flow(card));
-        self.run_flow(&id);
+        if !flow.project {
+            self.run_flow(&id);
+        }
     }
 }
