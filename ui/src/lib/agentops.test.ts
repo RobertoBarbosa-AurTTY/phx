@@ -13,7 +13,7 @@ const events: AgentEvent[] = [
   { at: 5, run: "r", agent: "a", kind: "ended", status: "error" },
   { at: 6, run: "r", agent: "a", kind: "reported", report: "no" },
 ];
-const seen = (more: AgentEvent[] = [], live = ["b"]) => runsOf({ events: [...events, ...more], current: [{ tab: "t1", run: "r", live }] });
+const seen = (more: AgentEvent[] = [], live = ["b"]) => runsOf({ events: [...events, ...more], current: [{ tab: "t1", run: "r", live }], unfinished: [] });
 
 test("each agent is what its events say, and nothing more", () => {
   const [r] = seen();
@@ -34,7 +34,7 @@ test("started again: another attempt of the same agent", () => {
 });
 
 test("events whose beginning was not read are left out; the newest run comes first", () => {
-  const runs = runsOf({ events: [start("x", 1), run("one", 2), run("two", 3)], current: [] });
+  const runs = runsOf({ events: [start("x", 1), run("one", 2), run("two", 3)], current: [], unfinished: [] });
   expect(runs.map((r) => [r.id, r.agents.length])).toEqual([["two", 0], ["one", 0]]);
 });
 
@@ -87,7 +87,7 @@ test("a line past other rows never goes behind a node", () => {
 
 test("a conversation without agents is there too, and works again when it acts after its end", () => {
   const act = (at: number): AgentEvent => ({ at, run: "r", kind: "action", doing: `Bash · ${at}`, actions: 0 });
-  const of = (...more: AgentEvent[]) => runsOf({ events: [run("r", 0), act(1), { at: 2, run: "r", kind: "ended", status: "error", report: "no" }, ...more], current: [] })[0]!;
+  const of = (...more: AgentEvent[]) => runsOf({ events: [run("r", 0), act(1), { at: 2, run: "r", kind: "ended", status: "error", report: "no" }, ...more], current: [], unfinished: [] })[0]!;
   expect(of()).toMatchObject({ agents: [], lead: { status: "error", endedAt: 2, actions: 1, report: "no" } });
   expect(of(act(3)).lead).toMatchObject({ status: "running", endedAt: undefined, actions: 2 });
 });
@@ -118,7 +118,7 @@ test("the costs: exact by model, as told by agent, and nothing for what was not 
     { at: 11, run: "p", kind: "used", models: [{ model: "pro", input: 1, output: 1, cached: 1, usd: 0.5 }] },
     { at: 12, run: "z", kind: "run", project: "x", title: "", provider: "claude", model: "opus" },
   ];
-  const costs = costsOf(runsOf({ events: more, current: [] }));
+  const costs = costsOf(runsOf({ events: more, current: [], unfinished: [] }));
   expect(costs.models.map((m) => [m.model, m.requests, m.input, m.output, m.cached, m.usd])).toEqual([
     ["opus", 1, 11, 6, 101, undefined],
     ["pro", 1, 1, 1, 1, 0.5],
@@ -140,7 +140,7 @@ test("a task waits for what it needs, and says for what", () => {
   const task = (at: number, n: string, status: "pending" | "in_progress" | "completed", needs: string[] = []): AgentEvent => ({ at, run: "r", kind: "task", task: n, title: `t${n}`, status, needs, owner: "dev" });
   const start = (at: number, agent: string, n?: string): AgentEvent => ({ at, run: "r", agent, kind: "started", task_number: n, name: "dev", task: `#${n} t`, provider: "claude" });
   const look = (more: AgentEvent[], active = true) => {
-    const [r] = runsOf({ events: [run("r", 0), task(1, "1", "pending"), task(1, "2", "pending", ["1"]), task(1, "3", "pending"), ...more], current: [{ tab: "t", run: "r", live: active ? ["a", "b"] : [] }] });
+    const [r] = runsOf({ events: [run("r", 0), task(1, "1", "pending"), task(1, "2", "pending", ["1"]), task(1, "3", "pending"), ...more], current: [{ tab: "t", run: "r", live: active ? ["a", "b"] : [] }], unfinished: [] });
     const parts = partsOf(r!);
     return { parts, looks: parts.map((p) => seenPart(p, parts, active, 10).look), why: reasonOf(parts[1]!, parts, active, 10) };
   };
@@ -183,15 +183,26 @@ test("each part says in a few words what it is doing", () => {
     { at: 66_000, run: "r", agent: "c", kind: "waiting", why: "your permission" },
     { at: 66_000, run: "r", agent: "d", kind: "ended", status: "error" },
   ];
-  const [r] = runsOf({ events: all, current: [{ tab: "t", run: "r", live: ["b", "c"] }] });
+  const [r] = runsOf({ events: all, current: [{ tab: "t", run: "r", live: ["b", "c"] }], unfinished: [] });
   const parts = partsOf(r!);
   const lines = parts.map((p) => lineOf(p, parts, true, 70_000));
   expect(lines.map((l) => l.text)).toEqual(["done in 1m05", "Edit · month.ts", "needs your permission", "starts after #2 and #3", "failed after 1m05", "not started yet"]);
-  expect(tally(lines.map((l) => l.look))).toEqual({ done: 1, working: 1, waiting: 1, next: 2, failed: 1, stopped: 0 });
+  expect(tally(lines.map((l) => l.look))).toEqual({ done: 1, working: 1, waiting: 1, next: 2, failed: 1, stopped: 0, resumable: 0 });
 });
 
 test("who a conversation can call depends on its model", () => {
   const role = (standing: Role["standing"]): Role => ({ id: "x", name: "x", description: "", model: "m", can: [], minutes: 1, standing, prompt: "", path: "" });
   expect(["deepclaude-pro", "deepseek-v4-pro", "deepseek", "opus", "grok"].map(onDeepSeek)).toEqual([true, true, true, false, false]);
   expect((["ready", "deepseek", "off", "unconnected"] as const).map((s) => [inReach(role(s), false), inReach(role(s), true)])).toEqual([[true, true], [false, true], [false, false], [false, false]]);
+});
+
+test("one that was cut short is resumable in its own request, until it works again", () => {
+  const cut = (run: string) => ({ id: "b", run, session: "s", worked_ms: 60_000, minutes: 30 });
+  const of = (run: string, live: string[] = []) => runsOf({ events: [...events, { at: 9, run: "r", agent: "b", kind: "ended", status: "stopped" }], current: [{ tab: "t1", run: "r", live }], unfinished: [cut(run)] })[0]!;
+  expect(of("r").agents.map((a) => a.status)).toEqual(["error", "resumable"]);
+  expect(of("other").agents[1]!.status).toBe("stopped");
+  expect(of("r", ["b"]).agents[1]!.cut).toBeUndefined();
+  const parts = partsOf(of("r"));
+  expect(lineOf(parts[1]!, parts, false, 10)).toEqual({ look: "resumable", text: "cut short · can be resumed" });
+  expect(tally(["resumable", "stopped"])).toMatchObject({ resumable: 1, stopped: 1 });
 });

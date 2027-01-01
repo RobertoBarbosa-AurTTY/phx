@@ -1,25 +1,30 @@
 # phx (Phoenix A)
 
-A powerful platform for vibe coding: from the idea to code that is built, tested and verified, with you deciding and the
-AI building. In a window (`phx-desktop`, Tauri) and in the terminal (`phx`), over one engine in Rust.
+A platform for vibe coding: from the idea to code that is built, tested and verified, with you deciding and the
+AI building. In a window (`phx-desktop`, Tauri) and in the terminal (`phx`), over one engine in Rust. It drives
+[Claude Code](https://claude.com/claude-code), so the `claude` command must be installed and signed in.
 
 [![phx at work: a request, its permissions, the check of the work and the agents](docs/media/demo.webp)](docs/media/demo.mp4)
 
 <sub>[Watch the video](docs/media/demo.mp4) (1 min). The window, the edits, the tests and the checks are real; the project is
 made up, and what the models say follows a script.</sub>
 
-- **Architecture.** Draw the parts of the project and how they connect, choose the technologies, and write the PRD, the
-  SPEC and the rules (`CLAUDE.md`) of the whole and of each part. The agents read it all before they write code.
-- **Studio.** Design the screens; the agent builds them as they were drawn.
-- **AgentOps.** Who works on a request, on what and since when. See [AgentOps](#agentops).
-- **CodeGraph.** What the code is made of and what a change reaches, for you and for the agents. See [CodeGraph](#codegraph).
-- **Agents.** Claude Code and other models work in your folder, in tabs, with permissions, tickets and undo.
-- **Memory and library.** What the agents remember, and your books, at hand for them and for you.
-- **Same engine, two faces.** The terminal and the window draw the same state from `crates/engine`; a feature
-  that makes sense in both works in both.
-- **CodeTrust.** Whether what an agent changed is verified, by what ran and not by what it says. See [CodeTrust](#codetrust).
-- **Local and private.** The window opens no TCP port but the model proxy on `127.0.0.1`; what the user sends
-  is masked first; what spends money, sends code out or changes files asks first.
+| | Where | What it is |
+|---|---|---|
+| [Chat](docs/USING.md#the-chat) | both | Claude Code and other models in your folder, in up to 9 tabs, with permissions, tickets and undo |
+| [Architecture](#architecture) | window | The parts of the project, the technologies, the PRD, the SPEC and the rules the agents read |
+| [Studio](docs/USING.md#architecture-and-studio) | window | Design the screens; the agent builds them as they were drawn |
+| [AgentOps](#agentops) | window | Who works on a request, on what and since when |
+| [CodeGraph](#codegraph) | window; tools for Claude Code | What TypeScript, JavaScript, Python, Rust and Go code is made of, and what a change reaches |
+| [CodeTrust](#codetrust) | window; a tool for Claude Code | Whether a change is verified, by what ran: TypeScript, JavaScript and Rust ([others](#languages) only in part) |
+| [Memory](docs/USING.md#memory) and [library](docs/USING.md#library) | both (the maps: window) | What is remembered, and your books, at hand for you and the agents |
+| [Voice](docs/USING.md#voice) | window | Talk to the chat and hear the answer |
+
+The window opens no TCP port but the model proxy on `127.0.0.1`; what you send is masked first; what spends money, sends
+code out or changes files asks first. The voice reads the answers with an online service:
+[what leaves this computer](docs/USING.md#what-leaves-this-computer).
+
+**[Using phx](docs/USING.md)** has the rest: the chat, agents, rules, flows, tickets, memory, library, Studio, voice, costs and files.
 
 ## Screens
 
@@ -29,49 +34,154 @@ made up, and what the models say follows a script.</sub>
 | ![Three agents, the last one waiting for the other two](docs/media/agentops.webp) **AgentOps**: who works on what | ![The verdict: approved, with what each stage saw](docs/media/codetrust.webp) **CodeTrust**: the verdict, by what ran |
 | ![The files of a project and which imports which](docs/media/codegraph.webp) **CodeGraph**: what a change reaches | ![The parts of a system and how they connect](docs/media/architecture.webp) **Architecture**: the parts and what is left to decide |
 
+## Requirements
+
+| For | Needed |
+|---|---|
+| running | Linux, or Windows for the window only (built from the source; the releases are for Linux); `claude` (Claude Code) in the `PATH`, git |
+| checking work isolated | `bubblewrap` (Linux): without it, [the types and the tests do not run](#isolation) until you say so |
+| the window | WebKitGTK 4.1 and GTK 3 (to build also `librsvg`) |
+| building | stable Rust (`rust-toolchain.toml`), Node 22.12+ or 24+ with npm |
+| books and voice (optional) | Python 3.11+ |
+| Grok (optional) | the `grok` CLI |
+
 ## Build
 
-Needs a recent stable Rust (`rust-toolchain.toml` pins it), Node, and — for the books and the voice — Python.
+The window's page is built first: the desktop program carries it, and does not compile without it.
 
 ```sh
-scripts/check        # every check, side by side: types, tests, the terminal and the window end to end
-scripts/release      # both binaries + the window's page, and the tar.gz /update downloads
+(cd ui && npm ci --ignore-scripts)
+scripts/studio                          # the studio, into ui/public/m3 (once, and after changing studio/)
+(cd ui && npm run build && npm run tools)
+
+cargo run -p phx                        # the terminal
+cargo run -p phx-desktop                # the window
 ```
-
-`cargo run -p phx` starts the terminal; `cargo run -p phx-desktop` the window (it builds the UI first).
-
-## Install (Arch Linux)
 
 ```sh
-cd packaging && makepkg -si     # installs phx and phx-desktop, the .desktop launcher and the icon
+node scripts/dev.cjs    # the window, live: ui/ shows at once, a change in apps/ or crates/ rebuilds and reopens it
+scripts/check           # every check; what could not run here is listed as NOT CHECKED
+scripts/release         # both binaries and the tar.gz that /update downloads, in dist/
 ```
 
-Or drop the two binaries from `scripts/release` into `~/.local/bin`. A phx installed by a package is the
-package's to update; a phx in `~/.local/bin` updates itself.
+## Install
+
+On Arch Linux, from the working tree:
+
+```sh
+cd packaging && makepkg -si     # phx, phx-desktop, the .desktop launcher and the icon
+```
+
+Elsewhere, put the two binaries of `scripts/release` in `~/.local/bin`. A phx installed by a package is the package's to
+update; one in `~/.local/bin` updates itself.
 
 Once an hour phx asks GitHub whether a newer release is out. When there is one, the status bar offers it: one click (or
 `/update`) downloads it, checks it and starts phx again. `PHX_NO_UPDATE_CHECK=1` turns the look off.
 
-## Optional parts
+## Use
 
 ```sh
-phx setup books      # the knowledge engine: a local, offline search over your library
-phx setup voice      # offline speech: Piper (speak) and Whisper (listen)
+phx [folder]                  # the terminal, on that folder
+phx-desktop [folder]          # the window
+phx [folder] --focus          # focus mode (bspwm only): usable only as the one window, in fullscreen; --tui stays in the terminal
+phx setup books               # a local search over your books (~/.local/share/phoenix-a/library, or PHX_LIBRARY)
+phx setup voice               # the voice of the window
+phx bench [--models a,b]      # the fixed tasks of /learning on these models: uses the plan, and DeepSeek is paid
 ```
+
+In the message box, `/` runs a command, `@` mentions a file and `!` runs a shell command whose output goes with your next
+message. `F1` lists the shortcuts; `Ctrl K` lists the commands.
+
+`Esc` twice, within 3 seconds, stops the answer: one alone only asks, so that a slip does not cost it. What was done stays, the
+chat says where it stopped, and a new message goes on from there.
+
+| Commands | For |
+|---|---|
+| `/new` `/tab` `/close` `/chat` `/agent` | conversations, tabs, and talking only or acting |
+| `/model` `/effort` `/deepclaude pro\|flash` | the model of the tab |
+| `/deepseek` `/sandbase` `/secret NAME` | keys and passwords, asked in a box, never in the chat |
+| `/agents` `/flows` `/rules` `/notes` `/tickets` | how the work is done and what was asked |
+| `/test` `/logs` | tests in watch mode; a container or a command, with its errors marked |
+| `/delivery` `/autoapprove` | [checking finished work](#when-a-model-says-it-is-done) and [who approves](#who-approves) |
+| `/resume` | [agents that were cut short](#agentops) go on; `/resume drop` forgets them |
+| `/isolation on\|net\|off` | [what the commands of a check reach](#isolation) |
+| `/filter` `/work` `/economy` | masking, work projects, pruning of old tool results on the free model |
+| `/usage` `/spending` `/trace` `/balance` `/learning` `/details` | what was spent, how it is going, and the steps of an answer |
+| `/library` `/update` `/help` | books, new version, shortcuts |
+| `/nvim` `/theme` `/sidebar` `/quit` | terminal only |
+
+Claude Code's `/context`, `/compact`, `/cost`, `/init`, `/review` and `/security-review` also work, except in a Grok tab.
+
+### Models
+
+| In the picker | Runs on | Needs |
+|---|---|---|
+| DeepClaude, DeepClaude Opus | Sonnet or Opus, which may hand cheap work to DeepSeek | `claude`; a DeepSeek key for what is handed out |
+| Sonnet, Opus, Haiku | Claude | `claude` |
+| Grok, Grok Fast | the `grok` CLI | `grok` |
+| DeepSeek Pro, DeepSeek Flash | DeepSeek inside Claude Code, paid per use | a DeepSeek key |
+| DeepSeek free | SandBase inside Claude Code, with a daily limit | a SandBase key |
+
+With `grok` installed, Claude also gets `radar_search`, which asks Grok what is new on X and the web.
+
+### Where things are kept
+
+The folder is called `phoenix-a`: it is shared, in the same formats, with the TypeScript version that came before. All of
+it follows `XDG_*`.
+
+| Folder | What |
+|---|---|
+| `~/.config/phoenix-a` | settings, keys, `agents/`, `flows/`, `team/`, `mask.txt` |
+| `~/.local/share/phoenix-a` | tickets, rules, memory, notes, books |
+| `~/.local/state/phoenix-a` | usage, trace, checks, events |
+| `~/.cache/phoenix-a` | what can be made again |
+
+Nothing is synchronized with another computer.
+
+## Architecture
+
+The window's **Architecture** tab draws the parts of a project and how they connect, with the technologies of each, and
+holds its `docs/PRD.md`, `docs/SPEC.md` and `CLAUDE.md`. The drawing is saved in `docs/architecture.json`; the text the
+agents read, `docs/architecture.generated.md`, is made from it. The screens of the **Studio** are kept in `docs/screens.json`.
 
 ## CodeGraph
 
-The window's **CodeGraph** tab reads the TypeScript and JavaScript of the project that is open in the chat (`oxc`; nothing
-is run) and draws which file imports which, the symbols, what a change may reach, the circular imports and the size of each
-folder. It follows the `paths` of each `tsconfig.json`, the `imports` of each `deno.json`
-and what git ignores. Files that did not change are not read again:
-what was parsed is kept in `~/.cache/phoenix-a/codegraph`.
+The window's **CodeGraph** tab reads the TypeScript, JavaScript, Python, Rust and Go of the project that is open in the chat
+(`oxc` and `tree-sitter`; nothing is run) and draws which file needs which, the symbols, which function calls which, what a
+change may reach, the circular imports and the size of each folder. It leaves out what git ignores. Files that did not change
+are not read again: what was parsed is kept in `~/.cache/phoenix-a/codegraph`.
+
+A click on a file shows what it calls and who calls it, each with its line, and the list of symbols counts the calls of each one.
+Here and in AgentOps, **Center**, or a double click on the background, brings the whole drawing back in sight.
 
 Claude Code gets the same answers in short, with file and line, from the tools `codegraph_impact`, `codegraph_file`,
-`codegraph_find`, `codegraph_path` and `codegraph_cycles`.
+`codegraph_find`, `codegraph_path` and `codegraph_cycles`. It gets them in a folder that has, in it or right inside, a
+`package.json`, `tsconfig.json`, `deno.json`, `Cargo.toml`, `go.mod`, `pyproject.toml`, `setup.py`, `setup.cfg` or
+`requirements.txt`.
 
-Every relation is an import written in the code. It does not say which function calls which, does not follow a symbol
-through a re-export with another name, and does not read other languages yet.
+| | A file needs another by | It follows |
+|---|---|---|
+| TypeScript, JavaScript | its imports | `paths` of each `tsconfig.json`, `imports` of each `deno.json`, packages |
+| Python | its imports | relative imports, packages, `src/`, the folders above the file and those with a `pyproject.toml` |
+| Rust | `use`, and paths such as `crate::pay::tax()` | modules by their place on disk, and the crates of the workspace by their name |
+| Go | the names it uses of its package and of those it imports | the `go.mod` of each module |
+
+### What it does not see
+
+In every language, a call is told only when its name says which function it is: `pay()`, `shop.pay()`, `Cart::new()`, and
+`self.total()` inside of `Cart`. A call through a value, `cart.total()`, needs the type of `cart` and is **not** listed, so a
+function without callers is not a function that nobody calls. Calls into packages from outside the project are left out. The
+same name called twice in one function is shown once, on its first line.
+
+| Language | Limits |
+|---|---|
+| TypeScript, JavaScript | Methods are not symbols, and `this.name()` is not followed. What `require` or `import()` returns is an import, but its calls are not followed. Neither is a name that a file exports under another name with `export { a as b }`. `<Card/>` counts as a call of `Card`. |
+| Python | A method that comes from a base class is not found, nor are classes inside others, `importlib` and changes to `sys.path`. In a folder without `__init__.py`, a file with the name of a module of Python is taken for it. An absolute import that is not found is taken for a package, not for a mistake. |
+| Rust | `mod x;` alone is not a relation. Not read: `#[path]`, macros that write code, features, and dependencies renamed in `Cargo.toml`. What is given to a macro, as in `assert_eq!(pay(1), 2)`, is read by the look of the words. A `use` inside a function counts for the whole file. A path that leads nowhere is not reported. Tests inside a file do not make it a test. |
+| Go | A file for each system or build tag is not told apart: the first that declares the name is used. A package whose name is not the end of its path has to be imported with a name; without one, all of its files are related. Methods that come from an embedded type, `replace` and `vendor` are not followed. |
+
+In Python, Rust and Go, a name that is also given to a variable or a parameter of the same function is not followed in it.
+Circular imports are looked for only where they can break a program: TypeScript, JavaScript and Python.
 
 ## AgentOps
 
@@ -105,7 +215,24 @@ It only shows what was reported: a model or a number of tokens that nobody told 
 permission is waiting, not running, and one without a new action for 90 seconds is "quiet", which may be a long test or a
 stall. The events stay on this computer, in `~/.local/state/phoenix-a/agentops.jsonl`, masked and cut.
 
-Not there yet: what the agents of an agent do, a limit of tokens for each agent, and going on with agents after phx closes.
+**Closing phx.** Agents work inside phx: closing it, stopping the conversation or a crash ends them. Those that were cut short
+are **resumable**, and nothing goes on by itself: you say so. When phx opens again the chat tells who they are, and AgentOps
+marks them, with **Resume** and **Forget it** in the details, and the requests that have one in the list. In the chat, `/resume`
+goes on with those of the conversation and `/resume drop` forgets them.
+
+- The conversation of the agent opens and tells it to go on, with all that it knew; its task, its request and the list of tasks
+  are the same. What it was doing when it was cut may be half done, and it is told to look at the files first.
+- The limits are the same: at most 3 at the same time, only the minutes that were left, and not after agents failed twice at
+  the task. Only on the provider it worked with: what it read does not go to another company.
+- An agent that ended, failed, ran out of time or was stopped with **Stop** is not resumable. A model cannot start one that
+  was cut again without your permission.
+- phx keeps, in `~/.local/state/phoenix-a/unfinished-agents`, only who the agent is, its task, its last action, the time it
+  worked and the list of tasks: masked, cut, and readable only by you. What it read and said stays with Claude Code, which
+  keeps its conversations as they were, not masked, in `~/.claude/projects`, for 30 days by default; after that it is not
+  resumable. After a crash phx takes up to a minute to offer them, to be sure that no other phx follows them. Work handed to
+  DeepSeek is not kept.
+
+Not there yet: what the agents of an agent do, and a limit of tokens for each agent.
 
 ## CodeTrust
 
@@ -116,7 +243,7 @@ commit and gives a verdict made only of what was seen:
 |---|---|
 | Changes | git. It also tells a change that makes itself easier to approve: a test deleted or turned off, the types silenced, the command that checks changed |
 | Types | the script `typecheck`, or `tsc --noEmit`, `deno check`, `cargo check` |
-| Tests | the command of `/test`, or the script `test`, or `cargo test` |
+| Tests | the command saved by `/test`, or the script `test`, or `cargo test` |
 
 **Rejected**: a stage failed. **Incomplete**: something was not
 verified, and it says why. **Approved with warnings**: a test was skipped, or a smaller finding.
@@ -128,12 +255,56 @@ permission as a command does; after 3 checks in a row that did not pass, they ar
 correction** writes the findings in the chat box, and you send them.
 
 The commands come from the files of the project, never from a model, and run once, with a limit of time (5 minutes for the
-types, 10 for the tests) and without the variables of your environment, where keys may be. They are not isolated from the
-network or the disk: check only code that you would run. The checks stay on this computer, in
-`~/.local/state/phoenix-a/codetrust.jsonl`, masked.
+types, 10 for the tests), without the variables of your environment, where keys may be, and [isolated](#isolation). The checks
+stay on this computer, in `~/.local/state/phoenix-a/codetrust.jsonl`, masked.
 
-Not there yet: rules of business and contracts, the comparison with how the tests were before the change, and a policy for
-each project.
+Not there yet: the types and the tests of Python and Go, rules of business and contracts, the comparison with how the tests were
+before the change, and a policy for each project.
+
+### Languages
+
+CodeTrust runs the tools of fewer languages than CodeGraph reads:
+
+| A change in | Types | Tests | Best verdict |
+|---|---|---|---|
+| TypeScript | yes | yes | Approved |
+| JavaScript | when the project has a `typecheck` script that calls `tsc`, or a `tsconfig.json` | yes | Approved |
+| Rust, in a folder with a `Cargo.toml` | yes | `cargo test`, whatever `/test` saved | Approved |
+| Python, Go, Java, C#, PHP and others | no | no: what `/test` saved is **not** used for them yet | Incomplete |
+
+For the last ones it still tells what changed and, at the end of a work, [another model reviews it](#when-a-model-says-it-is-done).
+A test turned off is noticed in TypeScript, JavaScript and Rust; silenced types, only in TypeScript.
+
+### Isolation
+
+On Linux the types and the tests run inside [bubblewrap](https://github.com/containers/bubblewrap), which needs no root:
+
+| | Inside |
+|---|---|
+| Network | none; only `localhost`, and nothing of your computer answers there |
+| The project (its whole repository) | read and write, because builds and tests write in it; `.git`, `.claude` and `.mcp.json`, when they exist, only read |
+| `/usr`, `/etc`, `/opt` and the tools and packages of your home folder (`~/.cargo`, `~/.rustup`, `~/.bun`, `~/.nvm`, what is in the `PATH`…) | only read, without the keys of `cargo` |
+| Your home folder, `/tmp` | empty, and thrown away at the end |
+| Your other files, other disks, `/run` (Docker, the desktop) and other programs | not there |
+
+| `/isolation` | |
+|---|---|
+| `on` | as above; how it starts |
+| `net` | the same, with the network: for tests that need a server or a database |
+| `off` | without isolation, as any program that you run |
+
+It is one choice for every project, kept as `isolation` in `~/.config/phoenix-a/config.json`; the **CodeTrust** tab has it too.
+Each stage says how it ran: in the tab, in the chat and in what the agent is told. When a command fails and what it says looks
+like the network or the disk, the check says that the isolation may be why; it is still a failure.
+
+phx never goes on without it by itself. When `bwrap` is not installed, or the system does not let it work (some distributions
+restrict user namespaces), the commands do not run, the stage is "not verified", and it says why. On Windows there is no
+isolation: it starts `off`, and the tab shows it.
+
+What it does not do: a check can still change the files of the project, those that git ignores without being noticed, and read
+a `.env` that is in it. It sets no limit of memory or processor. With `net`, a program also reaches what listens on your
+computer. A project that needs a folder beside it, Docker, your `~/.gitconfig` or `~/.npmrc`, or packages that were not
+downloaded yet, needs `off`. It is only for these commands: what an agent runs is asked to you, as before.
 
 ### Who approves
 
@@ -175,16 +346,20 @@ what is left; the page keeps every round, and how each model usually delivers.
 - A question, a plan that waits for your yes, and what needs your decision (`BLOCKED:`) do not go back.
 - Writing to the model or **Stop** ends the check. `/delivery off` turns all of it off.
 
+It checks the project where the work was done, also when the tab is open in another folder, such as your home: each git project
+the agent went to and changed gets its own check. A file it edited in no git project is told as not verified. What a script
+changes in a project that no command names is not seen.
+
 It does not see the screens, so how something looks is still yours to judge. An answer that changes no file and leaves no task
 open is not checked.
 
 `cargo run -p phx-engine --example review` measures the reviewer with works spoiled on purpose. It uses your plan.
 
-## Layout
+## Working on phx
 
-See `AGENTS.md` for the crate map and the rules. In short: `crates/{base,domain,usage,models,
-codegraph,trust,pages,engine}` hold the engine; `apps/{cli,desktop}` only draw and forward; `ui/` is the window's page.
+[`AGENTS.md`](AGENTS.md) has the crate map and the rules; `docs/` has [the architecture](docs/ARCHITECTURE.md),
+[how to make common changes](docs/CHANGING.md) and [testing](docs/TESTING.md).
 
 ## License
 
-MIT. Nothing of a company, of people, or under someone else's copyright is in this repository.
+MIT. The studio is a modified copy of Material 3 Expressive Screen UI (MIT): see `studio/LICENSE` and `studio/NOTICE`.

@@ -19,6 +19,9 @@ pub struct Gathered {
     pub after: HashMap<String, FileContent>,
 }
 
+/// What the conversation says where the user stopped an answer.
+pub const STOPPED: &str = "you stopped the answer here: what was done stays, and a new message goes on from it";
+
 /// A message as it goes to the screen.
 #[derive(Debug, Default)]
 pub struct Sent {
@@ -77,6 +80,12 @@ impl Tab {
 
     pub fn notice(&mut self, text: impl Into<String>, tone: Tone) {
         self.push(Block::Notice(NoticeBlock { id: next_id("b"), text: text.into(), tone }));
+    }
+
+    /// Whether the end of the conversation says already that the user stopped it.
+    pub fn said_stopped(&self) -> bool {
+        let last = self.blocks.iter().rev().take_while(|b| !matches!(&***b, Block::User(_)));
+        last.into_iter().any(|b| matches!(&**b, Block::Notice(n) if n.text == STOPPED))
     }
 
     /// A Markdown message made by phx itself.

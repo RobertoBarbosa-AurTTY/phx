@@ -114,7 +114,9 @@ fn guard(window: &WebviewWindow) {
                 return app.exit(0);
             }
             let buttons = MessageDialogButtons::OkCancelCustom("Fechar mesmo assim".into(), "Continuar aberto".into());
-            let question = app.dialog().message("Há uma resposta em andamento. Fechar o phx vai interrompê-la.");
+            let question = app.dialog().message(
+                "Há uma resposta em andamento. Fechar o phx vai interrompê-la; os agentes podem ser retomados depois.",
+            );
             let question = question.title("phx").kind(MessageDialogKind::Warning).buttons(buttons).parent(&win);
             let app = app.clone();
             question.show(move |close| {

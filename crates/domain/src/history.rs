@@ -16,12 +16,18 @@ pub fn claude_folder(cwd: &Path) -> PathBuf {
 }
 
 /// An id becomes a file name: nothing but letters, digits, `-` and `_`.
-fn safe(id: &str) -> bool {
+pub(crate) fn safe(id: &str) -> bool {
     !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 pub fn claude_file(cwd: &Path, id: &str) -> Option<PathBuf> {
     safe(id).then(|| claude_folder(cwd).join(format!("{id}.jsonl"))).filter(|f| f.exists())
+}
+
+/// What Claude Code kept of an agent of a session, which it goes on from.
+pub fn agent_file(cwd: &Path, session: &str, agent: &str) -> Option<PathBuf> {
+    let file = claude_folder(cwd).join(session).join("subagents").join(format!("agent-{agent}.jsonl"));
+    (safe(session) && safe(agent) && file.exists()).then_some(file)
 }
 
 /// The folder of a Grok session, whichever directory it was started in.

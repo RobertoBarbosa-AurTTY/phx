@@ -7,12 +7,18 @@ export type StageId = (typeof STAGES)[number] | "plan" | "review";
 export type StageState = "not_applicable" | "verified" | "warnings" | "not_verified" | "failed";
 export type Verdict = "approved" | "approved_with_warnings" | "incomplete" | "rejected";
 
+/** Where the commands of the project ran: apart from the files of the user and the network, or not. */
+export type Isolation = "on" | "net" | "off";
+export const ISOLATION: Record<Isolation, string> = { on: "isolated, without network", net: "isolated, with network", off: "not isolated" };
+
 export interface Stage {
   id: StageId;
   state: StageState;
   seen: string;
   how: string;
   ms: number;
+  /** Only when a command of the project ran, and since phx isolates them. */
+  isolation?: Isolation;
 }
 export interface Finding {
   stage: StageId;
@@ -71,6 +77,9 @@ export interface Now {
   files: Change[];
   plan: { commands: { stage: StageId; dir: string; line: string }[]; missing: [StageId, string][] };
   mark: string;
+  isolation: Isolation;
+  /** Why the commands could not run so. */
+  problem: string | null;
 }
 
 /** The check before this one in the same folder. */
@@ -118,6 +127,9 @@ export function deliveries(checks: Check[]) {
     })
     .sort((a, b) => b.works - a.works);
 }
+
+/** How the commands of a check ran, the least isolated first; nothing when none did, or when it is not known. */
+export const isolationOf = (check: Check) => (["off", "net", "on"] as const).find((i) => check.stages.some((s) => s.isolation === i));
 
 /** The last thing asked for in the conversation, and the last thing it answered. */
 export function claims(blocks: Block[]) {

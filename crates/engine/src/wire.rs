@@ -474,6 +474,14 @@ pub enum Ask {
     StopAgent {
         id: String,
     },
+    /// Agents that were cut short, of one conversation, go on.
+    ResumeAgents {
+        ids: Vec<String>,
+    },
+    /// They are not to go on: phx forgets them.
+    DropAgents {
+        ids: Vec<String>,
+    },
     Permit {
         tab: String,
         request_id: String,

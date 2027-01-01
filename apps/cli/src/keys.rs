@@ -320,7 +320,7 @@ impl App {
         }
         let empty = self.compose().editor.value.is_empty();
         match key.code {
-            KeyCode::Esc if self.working() => self.interrupt(),
+            KeyCode::Esc if self.working() => self.esc_stops(),
             KeyCode::Esc if self.editing().is_some() => self.cancel_edit(),
             KeyCode::Esc if self.compose().reply.is_some() => self.compose_mut().reply = None,
             KeyCode::Esc => self.scroll = 0,

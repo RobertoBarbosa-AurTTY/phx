@@ -34,6 +34,10 @@ const BUBBLES = [[18, 5, 5.2, -1], [38, 8, 6.8, -4.5], [58, 4, 4.4, -2.6], [76, 
 const dialog = "m-auto max-h-[90dvh] w-[min(52rem,94vw)] overflow-y-auto rounded-lg border border-accent bg-panel text-text outline-none shadow-2xl shadow-black backdrop:bg-black/60";
 const outside = (e: React.MouseEvent<HTMLDialogElement>) => e.target === e.currentTarget && e.currentTarget.close();
 
+/** How long the second Esc has to stop the answer, in ms. */
+const ESC_AGAIN = 3000;
+const STOP_HINT = "Press Esc again to stop the answer.";
+
 export function Shell() {
   const { state, down, ask: request } = useEngine();
   const { app, tab, overlay = null } = state ?? {};
@@ -306,6 +310,7 @@ export function Shell() {
     if (voiceOn && typing) input.current?.focus();
   }, [voiceOn, typing]);
 
+  const escAt = useRef({ tab: "", at: 0 });
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e) => {
     const ctrl = e.ctrlKey || e.metaKey;
@@ -327,8 +332,14 @@ export function Shell() {
     else if (e.altKey && !ctrl && /^[1-9]$/.test(e.key)) ask({ do: "action", id: `tab:${Number(e.key) - 1}` });
     else {
       if (e.key === "Escape" && !document.querySelector("dialog[open]") && !document.querySelector("[role=menu]")) {
-        setNotice("");
-        if (tab && (tab.busy || agentsAtWork(state?.blocks ?? []))) ask({ do: "interrupt", tab: tab.id });
+        const working = tab && (tab.busy || agentsAtWork(state?.blocks ?? []));
+        // The first Esc only asks: one pressed by accident must not cost the answer. A key held down is one press.
+        if (working && e.repeat) return;
+        const again = working && escAt.current.tab === tab.id && Date.now() - escAt.current.at < ESC_AGAIN;
+        escAt.current = { tab: working && !again ? tab.id : "", at: Date.now() };
+        setNotice(working && !again ? STOP_HINT : "");
+        if (again) ask({ do: "interrupt", tab: tab.id });
+        else if (working) setTimeout(() => setNotice((n) => (n === STOP_HINT ? "" : n)), ESC_AGAIN);
       }
       return;
     }
@@ -398,7 +409,7 @@ export function Shell() {
                   <Blocks blocks={blocks} busy={tab.busy} details={app.details} ask={ask} onReply={reply} onEdit={edit} />
                   {tab.busy && !tab.permission && (
                     <p role="status" className="flex items-center gap-2 px-1 text-dim">
-                      <Spinner /> {tab.thinking ? "thinking…" : "working…"} <span className="text-xs">esc stops</span>
+                      <Spinner /> {tab.thinking ? "thinking…" : "working…"} <span className="text-xs">esc twice stops</span>
                     </p>
                   )}
                 </div>

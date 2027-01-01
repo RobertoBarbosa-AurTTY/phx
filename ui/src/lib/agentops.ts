@@ -35,9 +35,19 @@ export interface Current {
   run: string;
   live: string[];
 }
+/** An agent that was cut short and can go on (crates/domain/src/unfinished.rs). */
+export interface Unfinished {
+  id: string;
+  run: string;
+  /** Its conversation: agents go on together only in the same one. */
+  session: string;
+  worked_ms: number;
+  minutes: number | null;
+}
 export interface AgentEvents {
   events: AgentEvent[];
   current: Current[];
+  unfinished: Unfinished[];
   team: Role[];
 }
 /** A fixed agent: a file of the user (crates/domain/src/team.rs). */
@@ -58,8 +68,8 @@ export type RoleDraft = Pick<Role, "name" | "description" | "model" | "can" | "m
 export const draftOf = ({ id, name, description, model, can, minutes, prompt, standing }: Role): RoleDraft => ({ id, name, description, model, can, minutes, prompt, enabled: standing !== "off" });
 export const NEW_ROLE: RoleDraft = { name: "", description: "", model: "haiku", can: ["read"], minutes: 30, prompt: "", enabled: true };
 
-/** `lost`: it never said it ended, and this phx is not following it. */
-export type Status = "running" | "waiting" | "ok" | "error" | "stopped" | "timeout" | "lost";
+/** `lost`: it never said it ended, and this phx is not following it. `resumable`: it was cut short, and can go on. */
+export type Status = "running" | "waiting" | "resumable" | "ok" | "error" | "stopped" | "timeout" | "lost";
 export interface Execution {
   id: string;
   /** The number of its task. */
@@ -79,6 +89,8 @@ export interface Execution {
   tokens?: number;
   log: { at: number; text: string }[];
   report?: string;
+  /** What is kept of it, to go on. */
+  cut?: Unfinished;
 }
 /** A task of the list the conversation keeps. */
 export interface Task {
@@ -110,10 +122,11 @@ export const LEAD = "";
 const begun = (who: Pick<Execution, "id" | "name" | "task" | "provider" | "model">, at: number): Execution => ({ ...who, status: "running", startedAt: at, lastAt: at, attempts: 1, actions: 0, log: [] });
 
 /** The runs, the newest first. */
-export function runsOf({ events, current }: Pick<AgentEvents, "events" | "current">): Run[] {
+export function runsOf({ events, current, unfinished }: Pick<AgentEvents, "events" | "current" | "unfinished">): Run[] {
   const runs = new Map<string, Run>();
   const tabs = new Map(current.map((c) => [c.run, c.tab]));
   const live = new Set(current.flatMap((c) => c.live));
+  const cut = new Map(unfinished.map((u) => [u.id, u]));
   for (const e of events) {
     if (e.kind === "run") {
       const lead = begun({ id: LEAD, name: "orchestrator", task: e.title, provider: e.provider, model: e.model }, e.at);
@@ -162,7 +175,13 @@ export function runsOf({ events, current }: Pick<AgentEvents, "events" | "curren
     else if (e.kind === "ended") Object.assign(a, { status: e.limit ? "timeout" : e.status, why: undefined, endedAt: e.at, report: e.limit ? `phx stopped it: it worked for more than ${e.limit} min` : e.report });
     else if (e.kind === "reported") [a.report, a.tokens] = [a.status === "timeout" ? a.report : e.report, e.tokens ?? a.tokens];
   }
-  for (const run of runs.values()) for (const a of run.agents) if (!a.endedAt && !live.has(a.id)) a.status = "lost";
+  for (const run of runs.values())
+    for (const a of run.agents) {
+      if (live.has(a.id)) continue;
+      const u = cut.get(a.id);
+      if (u?.run === run.id) Object.assign(a, { status: "resumable", cut: u });
+      else if (!a.endedAt) a.status = "lost";
+    }
   return [...runs.values()].reverse();
 }
 
@@ -220,7 +239,7 @@ export function seenPart(part: Part, parts: Part[], active: boolean, now: number
 }
 /** What a part waits for. */
 export function reasonOf(part: Part, parts: Part[], active: boolean, now: number): string {
-  const word: Partial<Record<Look, string>> = { pending: "not started", blocked: "waiting too", error: "failed", timeout: "out of time", stopped: "stopped", lost: "not followed", ok: "not confirmed" };
+  const word: Partial<Record<Look, string>> = { pending: "not started", blocked: "waiting too", error: "failed", timeout: "out of time", stopped: "stopped", resumable: "cut short, can be resumed", lost: "not followed", ok: "not confirmed" };
   return `Needs ${openNeeds(part, parts).map((p) => `#${p.number} ${p.title}, ${word[seenPart(p, parts, active, now).look] ?? "still running"}`).join(" and ")}`;
 }
 /** More than the word of its state, when there is more to say. */
@@ -394,7 +413,7 @@ export const inReach = (role: Role, deepseek: boolean) => role.standing === "rea
 /** How many parts stand in each way, for one line. */
 export function tally(looks: Look[]) {
   const count = (...of: Look[]) => looks.filter((l) => of.includes(l)).length;
-  return { done: count("ok"), working: count("running", "quiet"), waiting: count("waiting"), next: count("pending", "blocked"), failed: count("error", "timeout"), stopped: count("stopped", "lost") };
+  return { done: count("ok"), working: count("running", "quiet"), waiting: count("waiting"), next: count("pending", "blocked"), failed: count("error", "timeout"), stopped: count("stopped", "lost"), resumable: count("resumable") };
 }
 
 /** What a part is doing, in a few words: its last action while it runs. */
@@ -406,6 +425,7 @@ export function lineOf(part: Part, parts: Part[], active: boolean, now: number):
   if (look === "waiting") return { look, text: `needs ${last?.why ?? "you"}` };
   if (look === "ok") return { look, text: text ?? (took ? `done in ${took}` : "done") };
   if (look === "blocked") return { look, text: `starts after ${openNeeds(part, parts).map((p) => `#${p.number}`).join(" and ")}` };
+  if (look === "resumable") return { look, text: "cut short · can be resumed" };
   if (look === "error") return { look, text: took ? `failed after ${took}` : "failed" };
   return { look, text: text ?? { pending: "not started yet", timeout: "out of time", stopped: "stopped", lost: "not followed" }[look as string] ?? look };
 }

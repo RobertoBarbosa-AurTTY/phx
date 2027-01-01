@@ -399,9 +399,14 @@ async fn code_source(engine: State<'_, Handle>, cwd: String, file: String) -> An
 #[derive(Default)]
 pub struct Checking(tokio::sync::Mutex<Option<tokio::sync::watch::Sender<bool>>>);
 
+/// As the user left it: read again, for it may change while the page is open.
+fn isolation() -> phx_trust::Isolation {
+    phx_engine::settings::Settings::load().isolation
+}
+
 #[tauri::command]
 async fn trust_now(engine: State<'_, Handle>, cwd: String) -> Answer<phx_trust::Now> {
-    phx_trust::now(&open_folder(&engine, &cwd).await?).await
+    phx_trust::now(&open_folder(&engine, &cwd).await?, isolation()).await
 }
 
 #[tauri::command]
@@ -430,7 +435,7 @@ async fn trust_check(
         *running = Some(tx);
     }
     let asked = phx_trust::Asked { by: phx_trust::By::You, request, said };
-    let done = phx_trust::check(&dir, asked, stop, |stage| {
+    let done = phx_trust::check(&dir, asked, isolation(), stop, |stage| {
         let _ = events.send(stage.clone());
     });
     Ok(done.await?.id)

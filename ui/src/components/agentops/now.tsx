@@ -1,26 +1,46 @@
 import "./now.css";
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
 import { type Execution, inReach, LEAD, lineOf, type Look, type Member, NODE, type Part, type Point, placeRun, type Run, type Seen, standing } from "@/lib/agentops";
 import { Icon } from "../icons";
 import { PanZoom } from "../pan-zoom";
 import { faceOf, lasted, TONE, wordOf } from "./parts";
 
-const RING: Record<Look, string> = {
-  running: "border-blue text-[#c3d3ff] shadow-[0_0_0_5px_#7aa2f71c]",
-  waiting: "border-yellow text-yellow shadow-[0_0_0_5px_#e0af681c]",
-  quiet: "border-yellow text-yellow",
-  ok: "border-green/50 text-green",
-  error: "border-red text-red",
-  timeout: "border-red text-red",
-  pending: "border-dashed border-[#3a4052] text-dim",
-  blocked: "border-dashed border-[#3a4052] text-dim",
-  idle: "border-[#3a4052]",
-  stopped: "border-[#3a4052] text-dim",
-  lost: "border-[#3a4052] text-dim",
-  off: "border-line text-dim",
-  deepseek: "border-line text-dim",
-  unconnected: "border-line text-dim",
+const MUTED = "#5b6377";
+/** The light of each state: its ring, its icon and the end of the line that reaches it. */
+const LIGHT: Record<Look, string> = {
+  running: "var(--color-blue)",
+  waiting: "var(--color-yellow)",
+  quiet: "var(--color-yellow)",
+  ok: "var(--color-green)",
+  error: "var(--color-red)",
+  timeout: "var(--color-red)",
+  resumable: "var(--color-accent)",
+  idle: "#8b93a3",
+  pending: MUTED,
+  blocked: MUTED,
+  stopped: MUTED,
+  lost: MUTED,
+  off: MUTED,
+  deepseek: MUTED,
+  unconnected: MUTED,
 };
+
+/** The ring around a disk, apart from it. Its shape tells the state too: whole, turning, or cut where the work was. */
+function Ring({ look, lead }: { look: Look; lead: boolean }) {
+  const r = NODE.r + 2;
+  const color = lead ? "var(--color-accent)" : LIGHT[look];
+  const faint = !lead && color === MUTED;
+  const arc = lead ? { strokeDasharray: "86 14", strokeDashoffset: -7, transform: "rotate(-90)" } : look === "running" || look === "resumable" ? { strokeDasharray: "57 43", transform: "rotate(-90)" } : undefined;
+  return (
+    <svg aria-hidden viewBox={`${-r - 4} ${-r - 4} ${r * 2 + 8} ${r * 2 + 8}`} className="pointer-events-none absolute -inset-1.5 size-[calc(100%+0.75rem)]" fill="none" stroke={color} strokeLinecap="round">
+      {arc && !lead && <circle r={r} strokeWidth={1.5} opacity={0.18} />}
+      <g className={look === "running" && !lead ? "agentops-turn" : undefined}>
+        {look === "running" && !lead && <circle r={r} pathLength={100} strokeWidth={6} opacity={0.16} {...arc} />}
+        <circle r={r} pathLength={100} strokeWidth={faint ? 1.25 : arc && !lead ? 2.25 : 1.75} opacity={faint ? 0.5 : lead ? 0.8 : 0.9} {...arc} />
+      </g>
+    </svg>
+  );
+}
 
 interface Dot {
   id: string;
@@ -37,13 +57,14 @@ interface Dot {
 function Node({ dot, at, picked, onPick }: { dot: Dot; at: Point; picked: boolean; onPick: (id: string) => void }) {
   const { r } = NODE;
   const lead = dot.id === LEAD;
-  const ring = lead ? "border-accent bg-[#2b1b17] text-[#ffb494] shadow-[0_0_0_6px_#d977571f]" : `bg-[#131722] ${RING[dot.look]}`;
   return (
     <>
       <button onClick={() => onPick(dot.id)} aria-pressed={picked} title={dot.hint} className="group absolute flex items-center gap-3 text-left text-xs" style={{ left: at.x - r, top: at.y - r, height: r * 2, width: r * 2 + NODE.text }}>
-        <span className={`relative grid shrink-0 place-items-center rounded-full border-[1.5px] ${ring} ${picked ? "outline-2 outline-offset-4 outline-white/60" : ""}`} style={{ width: r * 2, height: r * 2 }}>
-          {dot.look === "running" && !lead && <span aria-hidden className="agentops-turn absolute -inset-[1.5px] rounded-full border-[2.5px] border-transparent" />}
-          <Icon name={dot.icon} className={lead ? "size-8" : "size-6"} />
+        <span className={`relative grid shrink-0 place-items-center rounded-full p-1 ${picked ? "outline-1 outline-offset-[7px] outline-white/45" : ""}`} style={{ width: r * 2, height: r * 2 }}>
+          <Ring look={dot.look} lead={lead} />
+          <span className={`agentops-disk grid size-full place-items-center rounded-full ${lead ? "agentops-lead" : ""}`} style={{ color: lead ? "#ffb494" : `color-mix(in srgb, ${LIGHT[dot.look]} 80%, white)` }}>
+            <Icon name={dot.icon} className={lead ? "size-7" : "size-6"} />
+          </span>
         </span>
         <span className="min-w-0 flex-1 leading-[18px]">
           <b className="block truncate text-[13px] text-white group-hover:text-accent">{dot.title}</b>
@@ -60,13 +81,33 @@ function Node({ dot, at, picked, onPick }: { dot: Dot; at: Point; picked: boolea
   );
 }
 
-/** The color of a line, by how what it reaches stands; dotted while it was not reached. */
-function stroke(to: Look, from: Look | undefined): { stroke: string; className?: string; strokeDasharray?: string } {
-  if (to === "running") return { stroke: from ? "var(--color-blue)" : "var(--color-accent)", className: "agentops-flow" };
-  if (to === "waiting" || to === "quiet") return { stroke: "var(--color-yellow)" };
-  if (to === "error" || to === "timeout") return { stroke: "var(--color-red)" };
-  if (to === "ok" || from === "ok") return { stroke: from ? "#4f7a55" : "#a4644e" };
-  return { stroke: "#4a5164", strokeDasharray: "3 5" };
+/** A line of light, from the color of where it leaves to that of what it reaches: thin and faint while it was not reached. */
+function Thread({ id, d, a, b, from, to, resting }: { id: string; d: string; a: Point; b: Point; /** None: it leaves who coordinates. */ from?: Look; to: Look; /** Nothing was handed out: it only shows who is there. */ resting: boolean }) {
+  const start = from ? LIGHT[from] : "var(--color-accent)";
+  const end = LIGHT[to];
+  const reached = !resting && end !== MUTED && to !== "idle";
+  // It dies out before what was cut short.
+  const cut = to === "resumable";
+  const [near, far] = cut ? [0.8, 0] : reached ? [0.95, 0.95] : [0.55, 0.4];
+  return (
+    <g>
+      <linearGradient id={id} gradientUnits="userSpaceOnUse" x1={a.x} y1={a.y} x2={b.x} y2={b.y}>
+        <stop offset="0.1" stopColor={start} stopOpacity={near} />
+        {cut && <stop offset="0.65" stopColor={end} stopOpacity={0.3} />}
+        <stop offset="0.9" stopColor={end} stopOpacity={far} />
+      </linearGradient>
+      {reached && !cut && [11, 8, 5].map((w) => <path key={w} d={d} stroke={`url(#${id})`} strokeWidth={w} opacity={to === "running" ? 0.07 : 0.04} />)}
+      <path d={d} stroke={`url(#${id})`} strokeWidth={to === "running" ? 2.2 : reached && !cut ? 1.7 : 1.2} />
+      {to === "running" && (
+        // A tail that gets brighter up to its head: each is shorter, and all end at the same point.
+        <g stroke="#e6edff">
+          {[16, 11, 7, 3].map((long) => (
+            <path key={long} d={d} pathLength={100} className="agentops-spark" strokeDasharray={`0 ${16 - long} ${long} 94`} strokeWidth={2.6} opacity={0.36} />
+          ))}
+        </g>
+      )}
+    </g>
+  );
 }
 
 /** Specks in the water. Always the same: they are not data. */
@@ -96,6 +137,7 @@ interface Props {
 }
 /** Who works on what, and what comes after what; before anything was handed out, who is there to work. */
 export function Now({ run, leader, parts, active, lead, members, deepseek, now, picked, onPick, onAnswer, onModels, right }: Props) {
+  const ids = useId();
   const team = parts.length ? [] : members.filter((m) => m.role);
   const near = team.filter((m) => inReach(m.role!, deepseek));
   const far = team.filter((m) => !near.includes(m));
@@ -143,9 +185,9 @@ export function Now({ run, leader, parts, active, lead, members, deepseek, now, 
       <PanZoom key={`${run?.id} ${dots.length}`} plain width={width} height={height} top={HEADER} bottom={52} right={right} label="Who works on what">
         <div aria-hidden className="agentops-light pointer-events-none absolute h-[680px] w-[1100px] -translate-1/2" style={{ left: top.x + dx, top: top.y }} />
         <svg aria-hidden width={width} height={size.height} className="pointer-events-none absolute inset-0 overflow-visible">
-          <g transform={`translate(${dx})`} fill="none" strokeWidth={1.6}>
+          <g transform={`translate(${dx})`} fill="none">
             {edges.map((e) => (
-              <path key={`${e.from} ${e.to}`} d={e.d} {...(parts.length ? stroke(dots[e.to]!.look, e.from === undefined ? undefined : dots[e.from]!.look) : { stroke: "#7d5142" })} />
+              <Thread key={`${e.from} ${e.to}`} id={`${ids}${e.from ?? "lead"}-${e.to}`} d={e.d} a={e.from === undefined ? top : nodes[e.from]!} b={nodes[e.to]!} from={e.from === undefined ? undefined : dots[e.from]!.look} to={dots[e.to]!.look} resting={!parts.length} />
             ))}
           </g>
         </svg>

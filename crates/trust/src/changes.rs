@@ -135,14 +135,24 @@ impl Changes {
 
 pub async fn start(cwd: &Path) -> Start {
     let at = SystemTime::now();
-    let head = head(cwd).await;
+    Start { head: head(cwd).await, ..started(cwd, at).await }
+}
+
+/// The same for a folder that was only met after the work began, at `at`. No commit is told: one may already be of this work, so
+/// their time tells.
+pub async fn started(cwd: &Path, at: SystemTime) -> Start {
     // What cannot be told now is told by the time of the files.
     let dirty = read(cwd).await.map(|c| c.files).unwrap_or_default();
     let cwd = cwd.to_path_buf();
     let files = tokio::task::spawn_blocking(move || {
-        dirty.into_iter().map(|f| (digest(&cwd, &f.path), f.path)).map(|(d, path)| (path, d)).collect()
+        let before = |path: &str| {
+            let written = std::fs::symlink_metadata(cwd.join(path)).and_then(|m| m.modified());
+            written.map_or(true, |m| m < at)
+        };
+        let old = dirty.into_iter().filter(|f| before(&f.path));
+        old.map(|f| (digest(&cwd, &f.path), f.path)).map(|(d, path)| (path, d)).collect()
     });
-    Start { at, head, files: files.await.unwrap_or_default() }
+    Start { at, head: None, files: files.await.unwrap_or_default() }
 }
 
 /// What changed in `cwd` since `start`, committed or not. What was already different then, and still is as it was, stays out.

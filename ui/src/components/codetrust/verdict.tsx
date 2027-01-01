@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { type Check, correction, place } from "@/lib/codetrust";
+import { type Check, correction, isolationOf, place } from "@/lib/codetrust";
 import { DRAFT } from "@/lib/draft";
 import { push } from "@/lib/router";
-import { BUTTON, HEADS, ItemMark, Severity, SIDE, StageMark, took, verdictWord } from "./parts";
+import { BUTTON, HEADS, IsolationMark, ItemMark, Severity, SIDE, StageMark, took, verdictWord } from "./parts";
 
 const EDGE: Record<Check["verdict"], string> = { approved: "border-green text-green", approved_with_warnings: "border-yellow text-yellow", incomplete: "border-yellow text-yellow", rejected: "border-red text-red" };
 
@@ -10,12 +10,16 @@ const EDGE: Record<Check["verdict"], string> = { approved: "border-green text-gr
 export function VerdictView({ check, here, stale }: { check: Check; /** The open conversation is in the same folder. */ here: boolean; /** The files are not the ones that were checked. */ stale: boolean }) {
   const [picked, setPicked] = useState(0);
   const finding = check.findings[picked];
+  const ran = isolationOf(check);
   return (
     <>
       <div className="min-w-0 flex-1 overflow-y-auto p-5 text-[13px]">
         {stale && <p className="mb-3 border-l-2 border-yellow pl-2.5">The files changed after this check: it does not tell about what is there now.</p>}
         <div className={`mb-5 flex items-center gap-5 rounded-box border bg-panel px-4 py-3 ${EDGE[check.verdict]}`}>
-          <b className="shrink-0 text-xl uppercase">{verdictWord(check.verdict)}</b>
+          <div className="shrink-0">
+            <b className="block text-xl uppercase">{verdictWord(check.verdict)}</b>
+            {ran && <IsolationMark of={ran} />}
+          </div>
           <ul className="min-w-0 text-text">
             {check.reasons.length ? check.reasons.map((r) => <li key={r} className="break-words">{r}</li>) : <li>Every stage ran, and nothing was found.</li>}
           </ul>
@@ -38,7 +42,14 @@ export function VerdictView({ check, here, stale }: { check: Check; /** The open
                   <StageMark state={s.state} />
                 </td>
                 <td>{s.seen}</td>
-                <td className="text-dim">{s.how || "–"}</td>
+                <td className="text-dim">
+                  {s.how || "–"}
+                  {s.isolation && (
+                    <span className="block">
+                      <IsolationMark of={s.isolation} />
+                    </span>
+                  )}
+                </td>
                 <td className="text-right tabular-nums">{took(s.ms)}</td>
               </tr>
             ))}

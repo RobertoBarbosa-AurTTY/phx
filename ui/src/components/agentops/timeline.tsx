@@ -5,7 +5,7 @@ import { clock, State, wordOf } from "./parts";
 
 const MOST = 300;
 const KINDS: Record<AgentEvent["kind"], string> = { registered: "registered", run: "asked", task: "task", dropped: "task removed", held: "held back", started: "started", action: "action", waiting: "waiting", resumed: "resumed", ended: "ended", reported: "report", used: "used" };
-const STATES = ["running", "waiting", "ok", "error", "stopped", "timeout", "lost"] as const;
+const STATES = ["running", "waiting", "ok", "error", "stopped", "resumable", "timeout", "lost"] as const;
 
 function said(l: Line): { look: Look; event: string; detail: string } {
   switch (l.kind) {

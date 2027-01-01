@@ -22,4 +22,5 @@ pub mod tasks;
 pub mod team;
 pub mod test_runner;
 pub mod tickets;
+pub mod unfinished;
 pub mod work;

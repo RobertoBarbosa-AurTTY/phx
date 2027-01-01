@@ -29,7 +29,7 @@ impl Danger {
             Self::Database => "touches a database",
             Self::Paid => "uses a paid model",
             Self::Installs => "installs or removes packages",
-            Self::Agents => "starts another agent, which spends the plan faster",
+            Self::Agents => "puts an agent to work, which spends the plan faster",
         }
     }
 }
@@ -168,7 +168,8 @@ pub fn ask_settings() -> String {
     ];
     let git = GIT.iter().flat_map(|c| [format!("git {c}"), format!("git -C * {c}"), format!("git -c * {c}")]);
     let commands = git.chain(OTHERS.iter().map(ToString::to_string)).map(|c| format!("Bash({c} *)"));
-    let tools = ["mcp__deepseek__delegate_code", "mcp__deepseek__apply_delegation", "Agent", "Task"].map(String::from);
+    let tools = ["mcp__deepseek__delegate_code", "mcp__deepseek__apply_delegation", "Agent", "Task", "SendMessage"]
+        .map(String::from);
     json!({ "permissions": { "ask": commands.chain(tools).collect::<Vec<_>>() } }).to_string()
 }
 
@@ -211,7 +212,8 @@ pub fn always_ask(tool: &str, input: &Input, cwd: &Path) -> Option<Danger> {
     if tool.starts_with("mcp__") {
         return mcp_danger(tool);
     }
-    if matches!(tool, "Agent" | "Task") {
+    // A message starts again an agent that ended. The engine lets through those that need no leave.
+    if matches!(tool, "Agent" | "Task" | "SendMessage") {
         return Some(Danger::Agents);
     }
     let command = input.get("command").and_then(Value::as_str)?;

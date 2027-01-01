@@ -21,6 +21,7 @@ mod prompts;
 pub mod refs;
 mod sessions;
 mod stream;
+mod unfinished;
 pub mod update;
 mod view;
 mod workspace;
@@ -291,9 +292,10 @@ impl Handle {
 
     /// What agents did, for the AgentOps tab.
     pub async fn agent_events(&self) -> AgentEvents {
-        let current = self.get(|e| e.watched.current()).await.unwrap_or_default();
+        let now = self.get(|e| (e.watched.current(), e.watched.unfinished.clone())).await;
+        let (current, unfinished) = now.unwrap_or_default();
         let events = tokio::task::spawn_blocking(|| phx_domain::agentops::read(&phx_domain::agentops::file())).await;
-        AgentEvents { events: events.unwrap_or_default(), current, team: phx_domain::team::load() }
+        AgentEvents { events: events.unwrap_or_default(), current, unfinished, team: phx_domain::team::load() }
     }
 
     /// Writes an agent of the team; the tab reads them again.
@@ -424,6 +426,7 @@ impl Engine {
         for i in 0..self.tabs.len() {
             self.refresh_tab(i);
         }
+        self.look_for_unfinished();
         self.settle();
         let mut check = tokio::time::interval(CHECK_EVERY);
         // After the computer slept, the rounds it missed are not made up: agents would seem to have worked all night.
@@ -462,6 +465,9 @@ impl Engine {
                     }
                     if rounds > 0 {
                         self.stop_late_agents(CHECK_EVERY);
+                        self.save_agents();
+                        // A round is no job, and it may have changed what is shown.
+                        patch_at.get_or_insert_with(|| Instant::now() + PATCH_EVERY);
                     }
                     rounds = rounds.wrapping_add(1);
                 }
@@ -537,6 +543,7 @@ impl Engine {
     /// What follows from the state as it is now, whatever changed it.
     fn settle(&mut self) {
         self.end_lost_agents();
+        self.forget_asked();
         self.move_queues();
         self.save_conversations();
         self.warn_economy();
@@ -627,7 +634,7 @@ impl Engine {
         }
     }
 
-    fn save_settings(&mut self) {
+    pub(crate) fn save_settings(&mut self) {
         if self.settings != self.saved {
             let done = self.settings.save(&self.saved);
             self.told("the settings", done);

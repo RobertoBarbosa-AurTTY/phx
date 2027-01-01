@@ -1,9 +1,10 @@
 /** The graph of the code (`crates/codegraph`), and how the page groups and places it. What a change reaches is asked to phx. */
 export type Role = "module" | "component" | "test";
-export const KINDS = ["function", "variable", "component", "interface", "type", "enum", "class"] as const;
+export const KINDS = ["function", "variable", "component", "interface", "type", "enum", "class", "method", "struct", "trait", "module"] as const;
 export type Kind = (typeof KINDS)[number];
 
 export interface CodeSymbol {
+  /** A method has the name of its type before it: `Cart.total`. */
   name: string;
   kind: Kind;
   line: number;
@@ -12,7 +13,7 @@ export interface CodeSymbol {
 }
 export interface CodeFile {
   path: string;
-  /** The folder of its package.json or tsconfig.json; empty for that of the project. */
+  /** The folder of its package.json, Cargo.toml, go.mod or pyproject.toml; empty for that of the project. */
   package: string;
   role: Role;
   lines: number;
@@ -20,13 +21,21 @@ export interface CodeFile {
   problem: string | null;
   changed: number;
 }
-/** `from` imports `to`: places in `files`. */
+/** `from` imports `to`, or names what is in it: places in `files`. */
 export interface Edge {
   from: number;
   to: number;
   line: number;
   type_only: boolean;
   names: string[];
+}
+/** In the file `from`, the symbol `by` (empty: none) calls `name`, of the file `to`. */
+export interface Call {
+  from: number;
+  by: string;
+  to: number;
+  name: string;
+  line: number;
 }
 export interface Cycle {
   files: number[];
@@ -36,6 +45,8 @@ export interface Cycle {
 export interface Index {
   files: CodeFile[];
   edges: Edge[];
+  /** Those that the names tell: one through a value (`x.go()`) is not here. */
+  calls: Call[];
   cycles: Cycle[];
   unresolved: { file: number; import: string; line: number }[];
   parsed: number;
@@ -227,6 +238,19 @@ export function symbolUse(scope: Scope, file: number, name: string, isDefault = 
     else if (e.names.includes("*")) whole++;
   }
   return { named, whole };
+}
+
+/** The calls between a file and the others. */
+export const callsOf = (index: Index, file: number) => ({
+  by: index.calls.filter((c) => c.to === file && c.from !== file),
+  to: index.calls.filter((c) => c.from === file && c.to !== file),
+});
+/** In how many places each symbol is called, by `symbolKey`. */
+export const symbolKey = (file: number, name: string) => `${file}:${name}`;
+export function callCounts(index: Index) {
+  const counts = new Map<string, number>();
+  for (const c of index.calls) counts.set(symbolKey(c.to, c.name), (counts.get(symbolKey(c.to, c.name)) ?? 0) + 1);
+  return counts;
 }
 
 // ---- the tree of files

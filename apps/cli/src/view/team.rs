@@ -109,6 +109,6 @@ pub fn bar(blocks: &[Arc<Block>], cols: usize, t: &Theme, spinner: &str, now: i6
         let color = if a.quiet(now) { t.yellow } else { t.dim };
         left.push(ink(format!("  ·  {}: {}", one_line(&a.name), doing(a, now)), color));
     }
-    let right = vec![ink("esc stops  ", t.dim), ink("see ↑  ", t.accent)];
+    let right = vec![ink("esc twice stops  ", t.dim), ink("see ↑  ", t.accent)];
     Some(row(spread(left, right, cols, t.tool_bg)).bg(t.tool_bg).action(format!("seeteam:{}", first.id)))
 }

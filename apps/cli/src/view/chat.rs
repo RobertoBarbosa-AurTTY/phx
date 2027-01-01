@@ -191,7 +191,7 @@ fn status(tab: &TabInfo, blocks: &[Arc<Block>]) -> Option<String> {
         Block::Tool(t) if t.status == ToolStatus::Running && !tab.thinking => Some(format!("running {}", t.name)),
         _ => None,
     });
-    Some(format!("{}…{queued}  (esc to cancel)", running.unwrap_or_else(|| "thinking".into())))
+    Some(format!("{}…{queued}  (esc twice to stop)", running.unwrap_or_else(|| "thinking".into())))
 }
 
 fn clock(ms: i64) -> String {

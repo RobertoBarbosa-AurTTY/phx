@@ -40,7 +40,12 @@ pub(crate) const OWN: &[(&str, &str)] = &[
         "delivery",
         "checks each work when the model says it is done, and sends back what is not finished: /delivery on|off",
     ),
+    (
+        "isolation",
+        "where the commands that check a project run: apart from your files and without network (on), with network (net), or as any other (off) · /isolation on|net|off",
+    ),
     ("autoapprove", "a reviewer (another model) judges what agents ask leave for, instead of you: /autoapprove on|off"),
+    ("resume", "goes on with the agents of this conversation that were cut short · /resume drop forgets them"),
     ("flows", "rules and flows for every agent (e.g. when done → tests → commit → push)"),
     ("rules", "what you taught phx about how to work, for every model · /rules forget <number>"),
     ("notes", "notes: read, write and fix the text"),
@@ -156,6 +161,8 @@ impl Engine {
             Ask::Resume { .. } => self.tab_mut().hold(false),
             Ask::Interrupt { .. } => self.interrupt(i),
             Ask::StopAgent { id } => self.stop_agent(&id)?,
+            Ask::ResumeAgents { ids } => self.resume_agents(&ids)?,
+            Ask::DropAgents { ids } => self.drop_agents(&ids),
             Ask::Permit { request_id, choice, edited, answers, .. } => {
                 self.permit(&request_id, choice, edited, answers)?;
             }
@@ -206,7 +213,7 @@ impl Engine {
 
     // ---- the message box
 
-    fn submit(&mut self, message: Queued, replaces: Option<String>) -> Result<(), Refused> {
+    pub(crate) fn submit(&mut self, message: Queued, replaces: Option<String>) -> Result<(), Refused> {
         let i = self.active;
         if message.text.trim().is_empty() && message.images.is_empty() {
             self.tab_mut().hold(false);
@@ -302,7 +309,9 @@ impl Engine {
             "tickets" if matches!(arg, "on" | "off") => self.set_tickets(arg == "on"),
             "tickets" => self.open_tickets(arg == "all"),
             "notes" => drop(self.show(Open::Notes(notes::list(&notes::folder())))),
+            "resume" => self.resume_command(arg),
             "delivery" => self.set_delivery(switch(self.settings.delivery)),
+            "isolation" => self.set_isolation(arg),
             "autoapprove" => self.set_autoapprove(switch(self.settings.autoapprove)),
             "economy" => self.set_prune(switch(self.settings.prune)),
             "model" if arg.is_empty() => drop(self.show(Open::Models)),

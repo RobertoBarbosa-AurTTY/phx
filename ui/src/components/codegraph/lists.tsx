@@ -1,5 +1,5 @@
 import { type ReactNode, useMemo } from "react";
-import { baseName, folderOf, type Index, type Kind, KINDS, nameIn, type Scope, symbolUse } from "@/lib/codegraph";
+import { baseName, callCounts, folderOf, type Index, type Kind, KINDS, nameIn, type Scope, symbolKey, symbolUse } from "@/lib/codegraph";
 import type { Target } from "./side";
 
 const PAGE = "min-h-0 flex-1 overflow-y-auto p-6 text-[13px]";
@@ -14,6 +14,7 @@ interface Props {
 /** Every symbol of the scope, by kind and by the text of the search. */
 export function Symbols({ index, scope, query, kind, onKind, onSource }: Props & { query: string; kind?: Kind; onKind: (kind: Kind | undefined) => void; onSource: (to: Target) => void }) {
   const text = query.trim().toLowerCase();
+  const called = useMemo(() => callCounts(index), [index]);
   const all = useMemo(() => {
     const found = scope.files.flatMap((file) => index.files[file]!.symbols.filter((s) => (!kind || s.kind === kind) && (!text || s.name.toLowerCase().includes(text))).map((s) => ({ ...s, file, use: symbolUse(scope, file, s.name) })));
     return found.sort((a, b) => b.use.named - a.use.named || (a.name < b.name ? -1 : 1));
@@ -34,8 +35,11 @@ export function Symbols({ index, scope, query, kind, onKind, onSource }: Props &
             <th>Name</th>
             <th>Where</th>
             <th className="w-24">Exported</th>
-            <th className="w-40" title="Files that import it by its name. The ones that import the whole file (*) may use it too: that is not checked.">
+            <th className="w-32" title="Files that import it by its name. The ones that import the whole file (*) may use it too: that is not checked.">
               Imported by
+            </th>
+            <th className="w-16" title="Calls by its name, in this file too. One through a value, as in x.name(), needs its type and is not counted.">
+              Calls
             </th>
           </tr>
         </thead>
@@ -55,6 +59,7 @@ export function Symbols({ index, scope, query, kind, onKind, onSource }: Props &
               <td>
                 {s.exported && s.use.named} {s.exported && s.use.whole > 0 && <span className="text-dim">+ {s.use.whole} maybe</span>}
               </td>
+              <td>{called.get(symbolKey(s.file, s.name)) ?? ""}</td>
             </tr>
           ))}
         </tbody>
@@ -120,12 +125,13 @@ export function Overview({ index, scope, onPick, onSource }: Props & { onSource:
     ["lines", files.reduce((sum, f) => sum + f.lines, 0).toLocaleString("en")],
     ["symbols", files.reduce((sum, f) => sum + f.symbols.length, 0)],
     ["relations", scope.edges.length],
+    ["calls", index.calls.filter((c) => inside.has(c.from) && inside.has(c.to)).length],
     ["runtime cycles", scope.cycles.filter((c) => c.runtime).length],
     ["imports not found", lost.length],
   ];
   return (
     <div className={`${PAGE} flex flex-col gap-4`}>
-      <dl className={`${CARD} grid grid-cols-3 gap-4 xl:grid-cols-6`}>
+      <dl className={`${CARD} grid grid-cols-4 gap-4 xl:grid-cols-7`}>
         {numbers.map(([name, value]) => (
           <div key={name} className="flex flex-col-reverse justify-end">
             <dt className="text-xs text-dim">{name}</dt>

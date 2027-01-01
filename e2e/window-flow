@@ -32,7 +32,11 @@ say "#forever"
 heard '"user": "#forever"'
 sleep 0.5
 keys Escape
+sleep 0.5; picture "$shots/9-esc-once.png"
+if grep -qF '"control": "interrupt"' "$home/fake.log"; then echo "one Esc stopped it"; exit 1; fi
+keys Escape
 heard '"control": "interrupt"'
+sleep 0.5; picture "$shots/10-stopped.png"
 
 step "an agent at work is seen and stopped in AgentOps"
 input
@@ -44,6 +48,34 @@ sleep 1; picture "$shots/4-agentops.png"
 click 1215 167
 heard '"control": "stop_task"'
 click 128 21
+
+step "agents that were cut short go on from AgentOps"
+input
+say "#team again"
+heard '"user": "#team again"'
+sleep 1
+input
+keys Escape; keys Escape
+click 548 21
+sleep 1.5; picture "$shots/5-resumable.png"
+# The drawing is dragged away, and Center brings it back to where it was.
+# How many pixels of it are not as they were; an edge may be smoothed a little differently.
+changed() {
+  magick "$shots/5-resumable.png" "$1" -crop 840x560+0+130 +repage -compose difference -composite \
+    -colorspace gray -threshold 20% -format '%[fx:round(mean*w*h)]' info:
+}
+xdotool mousemove 300 700 mousedown 1 mousemove 450 640 mousemove 560 600 mouseup 1; sleep 0.4
+picture "$shots/7-moved.png"
+test "$(changed "$shots/7-moved.png")" -gt 1000
+click 1243 787
+picture "$shots/8-center.png"
+test "$(changed "$shots/8-center.png")" -lt 20
+click 1210 167
+heard 'resume agents] The user wants'
+sleep 1; picture "$shots/6-resumed.png"
+click 128 21
+input
+keys Escape; keys Escape
 
 step "closing and opening brings the conversation back"
 stop

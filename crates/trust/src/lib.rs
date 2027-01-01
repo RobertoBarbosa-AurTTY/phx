@@ -6,9 +6,11 @@
 mod changes;
 mod commands;
 pub mod consent;
+mod isolation;
 
-pub use changes::{Change, Changes, Start, What, content, shown, start};
+pub use changes::{Change, Changes, Start, What, content, shown, start, started};
 pub use commands::{Plan, Planned};
+pub use isolation::Isolation;
 
 use phx_base::{format, jsonl, paths, text};
 use phx_domain::{redact::redact, test_runner};
@@ -61,11 +63,14 @@ pub struct Stage {
     /// The commands and tools that saw it.
     pub how: String,
     pub ms: u64,
+    /// How the commands of the project ran; nothing when none did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub isolation: Option<Isolation>,
 }
 
 impl Stage {
     pub fn new(id: StageId) -> Self {
-        Self { id, state: State::NotVerified, seen: String::new(), how: String::new(), ms: 0 }
+        Self { id, state: State::NotVerified, seen: String::new(), how: String::new(), ms: 0, isolation: None }
     }
 }
 
@@ -171,11 +176,20 @@ pub struct Now {
     pub files: Vec<Change>,
     pub plan: Plan,
     pub mark: String,
+    pub isolation: Isolation,
+    /// Why the commands could not run so.
+    pub problem: Option<String>,
 }
 
 /// Whether there is a repository to compare with.
 pub fn applies(cwd: &Path) -> bool {
     cwd != paths::home() && cwd.ancestors().any(|d| d.join(".git").exists())
+}
+
+/// The repository that holds `path`, which may not exist yet. Never the home folder.
+pub fn project_of(path: &Path) -> Option<PathBuf> {
+    let there = path.ancestors().find(|p| p.exists())?.canonicalize().ok()?;
+    there.ancestors().find(|d| d.join(".git").exists()).filter(|d| checks(d)).map(Path::to_path_buf)
 }
 
 /// Whether `cwd` is a folder whose files phx may look at as one project.
@@ -194,11 +208,12 @@ fn confine(cwd: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub async fn now(cwd: &Path) -> Result<Now, String> {
+pub async fn now(cwd: &Path, isolation: Isolation) -> Result<Now, String> {
     confine(cwd)?;
     let changes = changes::read(cwd).await?;
     let plan = planned(cwd, &changes).await?;
-    Ok(Now { plan, files: changes.files, mark: changes.mark })
+    let problem = isolation::problem(cwd, isolation).await;
+    Ok(Now { plan, files: changes.files, mark: changes.mark, isolation, problem })
 }
 
 async fn planned(cwd: &Path, changes: &Changes) -> Result<Plan, String> {
@@ -217,10 +232,11 @@ async fn told(mut stop: watch::Receiver<bool>) {
 pub async fn check(
     cwd: &Path,
     asked: Asked,
+    isolation: Isolation,
     stop: watch::Receiver<bool>,
     tell: impl FnMut(&Stage),
 ) -> Result<Check, String> {
-    let check = check_only(cwd, asked, stop, tell).await?;
+    let check = check_only(cwd, asked, isolation, stop, tell).await?;
     keep(&check)?;
     Ok(check)
 }
@@ -228,6 +244,7 @@ pub async fn check(
 async fn check_only(
     cwd: &Path,
     asked: Asked,
+    isolation: Isolation,
     stop: watch::Receiver<bool>,
     mut tell: impl FnMut(&Stage),
 ) -> Result<Check, String> {
@@ -238,7 +255,7 @@ async fn check_only(
         return Err("Nothing changed since the last commit: there is nothing to check.".into());
     }
     let plan = planned(cwd, &changes).await?;
-    let ran = verify(cwd, &changes, &plan, true, &stop, &mut tell).await;
+    let ran = verify(cwd, &changes, &plan, Some(isolation), &stop, &mut tell).await;
     if *stop.borrow() {
         return Err("Stopped. Nothing was kept.".into());
     }
@@ -258,12 +275,12 @@ pub async fn commands(cwd: &Path, changes: &Changes) -> Result<Plan, String> {
     planned(cwd, changes).await
 }
 
-/// What the tools of the project tell. They run its code: only with `may`, which is the user's to give.
+/// What the tools of the project tell. They run its code: only when the user said so, and `how`.
 pub async fn verify(
     cwd: &Path,
     changes: &Changes,
     plan: &Plan,
-    may: bool,
+    how: Option<Isolation>,
     stop: &watch::Receiver<bool>,
     tell: &mut impl FnMut(&Stage),
 ) -> (Vec<Stage>, Vec<Finding>) {
@@ -276,10 +293,16 @@ pub async fn verify(
     };
     keep(look(cwd, changes, Instant::now()).await);
     for id in [StageId::Types, StageId::Tests] {
-        if may || !plan.commands.iter().any(|c| c.stage == id) {
-            keep(run(cwd, plan, id, stop).await);
-        } else {
-            keep((Stage { seen: "you did not allow the commands of this project".into(), ..Stage::new(id) }, vec![]));
+        let runs = plan.commands.iter().any(|c| c.stage == id);
+        let refused = match how {
+            _ if !runs => None,
+            None => Some("you did not allow the commands of this project".into()),
+            // Never without the isolation that the user counts on.
+            Some(how) => isolation::problem(cwd, how).await,
+        };
+        match refused {
+            Some(why) => keep((Stage { seen: why, ..Stage::new(id) }, vec![])),
+            None => keep(run(cwd, plan, id, how.unwrap_or_default(), stop).await),
         }
     }
     (stages, findings)
@@ -448,6 +471,7 @@ async fn look(cwd: &Path, changes: &Changes, started: Instant) -> (Stage, Vec<Fi
             seen,
             how: "git, against the last commit".into(),
             ms: started.elapsed().as_millis() as u64,
+            isolation: None,
         },
         found,
     )
@@ -458,7 +482,13 @@ fn re(pattern: &str) -> Regex {
 }
 
 /// The types or the tests: every command of the stage, one after the other.
-async fn run(cwd: &Path, plan: &Plan, id: StageId, stop: &watch::Receiver<bool>) -> (Stage, Vec<Finding>) {
+async fn run(
+    cwd: &Path,
+    plan: &Plan,
+    id: StageId,
+    isolation: Isolation,
+    stop: &watch::Receiver<bool>,
+) -> (Stage, Vec<Finding>) {
     let started = Instant::now();
     let mut stage = Stage::new(id);
     let planned: Vec<&Planned> = plan.commands.iter().filter(|c| c.stage == id).collect();
@@ -471,10 +501,11 @@ async fn run(cwd: &Path, plan: &Plan, id: StageId, stop: &watch::Receiver<bool>)
         if *stop.borrow() {
             break;
         }
-        let out = commands::run(cwd, command, limit, told(stop.clone())).await;
+        let out = commands::run(cwd, command, isolation, limit, told(stop.clone())).await;
         let clean = text::sanitize(&out.text);
         let lines: Vec<&str> = clean.lines().collect();
-        let (state, what, found) = if out.cut {
+        stage.isolation = Some(isolation);
+        let (state, mut what, mut found) = if out.cut {
             (State::NotVerified, format!("did not end in {} minutes", limit.as_secs() / 60), vec![])
         } else if matches!(out.code, 126 | 127) {
             (State::NotVerified, format!("could not start: {}", lines.last().unwrap_or(&"")), vec![])
@@ -483,6 +514,13 @@ async fn run(cwd: &Path, plan: &Plan, id: StageId, stop: &watch::Receiver<bool>)
         } else {
             tests(command, out.code, &lines)
         };
+        // It is still a failure: whoever corrects it only has to know where to look.
+        if state >= State::NotVerified
+            && let Some(why) = isolation.may_be_why(&clean)
+        {
+            what += &format!(" ({why})");
+            found.iter_mut().for_each(|f| f.evidence = format!("{why}\n{}", f.evidence));
+        }
         stage.state = stage.state.max(state);
         seen.push(if planned.len() > 1 { format!("{}: {what}", command.shown()) } else { what });
         findings.extend(found);
@@ -630,7 +668,8 @@ pub fn report(check: &Check) -> String {
             State::NotVerified => "NOT VERIFIED",
             State::NotApplicable => "not applicable",
         };
-        let how = if s.how.is_empty() { String::new() } else { format!(" [{}]", s.how) };
+        let ran = s.isolation.map_or(String::new(), |i| format!(" · {}", i.words()));
+        let how = if s.how.is_empty() { String::new() } else { format!(" [{}{ran}]", s.how) };
         out.push(format!("- {:?}: {state}. {}{how}", s.id, s.seen));
     }
     for item in check.delivery.iter().flat_map(|d| &d.items) {
@@ -770,7 +809,7 @@ mod tests {
         let (_tx, stop) = watch::channel(false);
         let dir = project("echo '# pass 2'; echo '# fail 1'; exit 1");
         let mut told = vec![];
-        let check = check_only(dir.path(), asked(), stop.clone(), |s| told.push(s.id)).await.unwrap();
+        let check = check_only(dir.path(), asked(), Isolation::Off, stop.clone(), |s| told.push(s.id)).await.unwrap();
         assert_eq!(told, [StageId::Changes, StageId::Types, StageId::Tests]);
         assert_eq!(check.verdict, Verdict::Rejected, "{:?}", check.stages);
         assert_eq!(check.said, "Done, all tests pass.");
@@ -778,7 +817,7 @@ mod tests {
 
         // The test edits what is being checked: nobody knows what was verified.
         let dir = project("echo 3 > a.js; echo '# pass 1'");
-        let check = check_only(dir.path(), asked(), stop.clone(), |_| {}).await.unwrap();
+        let check = check_only(dir.path(), asked(), Isolation::Off, stop.clone(), |_| {}).await.unwrap();
         assert!(
             check.verdict == Verdict::Incomplete && check.reasons[0].contains("changed while"),
             "{:?}",
@@ -786,7 +825,39 @@ mod tests {
         );
 
         git(dir.path(), &["commit", "-qam", "y"]);
-        assert!(check_only(dir.path(), asked(), stop, |_| {}).await.unwrap_err().contains("Nothing changed"));
+        assert!(
+            check_only(dir.path(), asked(), Isolation::Off, stop, |_| {})
+                .await
+                .unwrap_err()
+                .contains("Nothing changed")
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn an_isolated_check_says_so_and_why_it_may_have_failed() {
+        if !isolation::tests::works().await || std::process::Command::new("npm").arg("--version").output().is_err() {
+            return println!("NOT CHECKED: an isolated check of a project (bwrap, npm)");
+        }
+        let (_tx, stop) = watch::channel(false);
+        let of = async |test: &str, how| {
+            let dir = project(test);
+            let check = check_only(dir.path(), asked(), how, stop.clone(), |_| {}).await.unwrap();
+            let tests = check.stages.iter().find(|s| s.id == StageId::Tests).unwrap().clone();
+            (check, tests)
+        };
+        let (check, tests) = of("echo '# pass 1'", Isolation::On).await;
+        assert_eq!((tests.state, tests.isolation), (State::Verified, Some(Isolation::On)), "{}", tests.seen);
+        assert!(report(&check).contains("[npm test · isolated, without network]"), "{}", report(&check));
+        assert!(check.stages.iter().filter(|s| s.id != StageId::Tests).all(|s| s.isolation.is_none()), "nothing ran");
+        let (check, tests) = of("echo 'getaddrinfo ENOTFOUND x'; exit 1", Isolation::On).await;
+        assert!(check.verdict == Verdict::Rejected && tests.seen.contains("/isolation net"), "{}", tests.seen);
+        assert!(check.findings[0].evidence.contains("/isolation net"));
+        // What is being checked cannot be changed without being seen, as before.
+        let (check, _) = of("echo 3 > a.js; echo '# pass 1'", Isolation::On).await;
+        assert_eq!(check.verdict, Verdict::Incomplete);
+        let (check, _) = of("echo '# pass 1'", Isolation::Off).await;
+        assert!(report(&check).contains("not isolated"));
     }
 
     #[tokio::test]
@@ -794,7 +865,7 @@ mod tests {
         let dir = project("sleep 30");
         let (tx, stop) = watch::channel(false);
         let started = Instant::now();
-        let (done, _) = tokio::join!(check_only(dir.path(), asked(), stop, |_| {}), async {
+        let (done, _) = tokio::join!(check_only(dir.path(), asked(), Isolation::Off, stop, |_| {}), async {
             tokio::time::sleep(Duration::from_millis(1500)).await;
             tx.send(true)
         });
@@ -830,6 +901,9 @@ mod tests {
             [("/a", 2), ("/b", 1), ("/a", 1)]
         );
         assert_eq!(all[2].check, one);
+        // Those of before the isolation do not say how they ran.
+        let old = r#"{"id":"types","state":"verified","seen":"","how":"tsc","ms":1}"#;
+        assert_eq!(serde_json::from_str::<Stage>(old).unwrap().isolation, None);
     }
 
     #[test]
@@ -858,7 +932,7 @@ mod tests {
         let changes = changes::read(d).await.unwrap();
         let plan = commands(d, &changes).await.unwrap();
         let (_tx, stop) = watch::channel(false);
-        let (stages, _) = verify(d, &changes, &plan, false, &stop, &mut |_| {}).await;
+        let (stages, _) = verify(d, &changes, &plan, None, &stop, &mut |_| {}).await;
         assert!(!d.join("ran").exists());
         assert_eq!(stages.iter().find(|s| s.id == StageId::Tests).unwrap().state, State::NotVerified);
         assert!(!command_changed(d, &changes).await);

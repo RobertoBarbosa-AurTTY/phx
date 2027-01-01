@@ -1,7 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import * as api from "@/lib/api";
-import { type Check, claims, type Now, type Stage } from "@/lib/codetrust";
-import type { EngineState } from "@/lib/engine";
+import { type Check, claims, type Isolation, type Now, type Stage } from "@/lib/codetrust";
+import type { Ask, EngineState } from "@/lib/engine";
 import { useSearchParams } from "@/lib/router";
 import { PageFrame } from "../page-frame";
 import { useEngine } from "../use-engine";
@@ -15,11 +15,11 @@ const Middle = ({ children }: { children: ReactNode }) => <p role="status" class
 
 /** Whether what changed since the last commit was verified, by what ran and not by what an agent says. */
 export function CodeTrustPage() {
-  const { state, down } = useEngine();
-  return <PageFrame current="/codetrust">{state ? <Trust state={state} /> : <Middle>{down ?? ""}</Middle>}</PageFrame>;
+  const { state, down, ask } = useEngine();
+  return <PageFrame current="/codetrust">{state ? <Trust state={state} ask={ask} /> : <Middle>{down ?? ""}</Middle>}</PageFrame>;
 }
 
-function Trust({ state }: { state: EngineState }) {
+function Trust({ state, ask }: { state: EngineState; ask: (what: Ask) => Promise<string | undefined> }) {
   const { cwd, busy } = state.tab;
   const [all, setAll] = useState<Check[]>();
   /** Of the folder it was asked about: another one may be open by now. */
@@ -58,6 +58,10 @@ function Trust({ state }: { state: EngineState }) {
 
   const here = asked?.cwd === cwd ? asked : undefined;
   const check = all?.find((c) => c.id === chosen) ?? all?.[0];
+  const isolate = async (to: Isolation) => {
+    setError((await ask({ do: "submit", tab: state.tab.id, text: `/isolation ${to}` })) ?? "");
+    await read();
+  };
   const run = async () => {
     const { request, said } = claims(state.blocksOf === state.tab.id ? state.blocks : []);
     setError("");
@@ -101,7 +105,7 @@ function Trust({ state }: { state: EngineState }) {
         </nav>
       </div>
       <div className="flex min-h-0 flex-1">
-        {view === "checks" && <Checks all={all} check={check} now={here?.now} running={running} onPick={setChosen} onOpen={() => setView("verdict")} />}
+        {view === "checks" && <Checks all={all} check={check} now={here?.now} running={running} onIsolation={(to) => void isolate(to)} onPick={setChosen} onOpen={() => setView("verdict")} />}
         {view === "verdict" && (check ? <VerdictView key={check.id} check={check} here={check.cwd === cwd} stale={check.cwd === cwd && !!here?.now && here.now.mark !== check.mark} /> : <Middle>No check yet.</Middle>)}
       </div>
       <footer className="flex h-[30px] shrink-0 items-center gap-6 overflow-hidden border-t border-line px-5 text-xs whitespace-nowrap text-dim">
