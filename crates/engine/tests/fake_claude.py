@@ -11,7 +11,7 @@ A user message sent during a turn waits; cancel_async_message drops it.
   #team     start two agents in the background: one ends in the turn, the other goes on after it
   #endteam  that other one ends
   #plan     two tasks, the second waits for the first; an agent for the second is tried before and after the first is done
-  #work     does what the test wrote in ~/turns.json: files, tasks and words, one entry for each turn; and so does what
+  #work     does what the test wrote in ~/turns.json: calls, files, tasks and words, one entry for each turn; and so does what
             phx sends back from the check of a work
   #hand     hand code to DeepSeek, which asks permission first
   #code     the answer has a block of code
@@ -235,6 +235,10 @@ def run_turn(msg):
     if "#work" in text or text.startswith("[phx · delivery check"):
         time.sleep(0.2)
         todo = next_of("turns")
+        for name, given in todo.get("calls", []):
+            tool_id = "toolu_" + uuid.uuid4().hex[:12]
+            out({"type": "assistant", "message": {"id": str(uuid.uuid4()), "content": [{"type": "tool_use", "id": tool_id, "name": name, "input": given}]}})
+            out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tool_id, "content": "ok"}]}})
         for path, content in todo.get("files", {}).items():
             with open(path, "w") as f:
                 f.write(content)

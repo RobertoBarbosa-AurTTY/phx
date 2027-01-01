@@ -4,31 +4,49 @@
 //! A piece of work begins with a message of the user and goes on until it is checked: what they write meanwhile joins it.
 use crate::Engine;
 use crate::review::{self, Reviewed, Work};
-use phx_base::{format, shell, text};
+use phx_base::{format, paths, shell, text};
 use phx_domain::conversations::{Carried, carried_over};
+use phx_domain::session::{Content, Input};
 use phx_domain::state::{
     Block, DeliveryBlock, DeliveryLine, DeliveryState, Mark, Mode, Queued, SENT_BACK, Task, Tone, ToolStatus, next_id,
 };
-use phx_domain::{model, rules, tasks};
+use phx_domain::{edits, model, rules, tasks, work};
 use phx_models::choices;
-use phx_trust::{Asked, By, Changes, Check, Finding, ItemState, Plan, Stage, StageId, Start, State, Verdict, consent};
+use phx_trust::{
+    Asked, By, Changes, Check, Finding, Isolation, ItemState, Plan, Stage, StageId, Start, State, Verdict, consent,
+};
+use serde_json::Value;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 use tokio::sync::watch;
 use uuid::Uuid;
 
 /// How many times a work goes back before the user decides.
 pub(crate) const ROUNDS: u32 = 3;
+/// Of a command, how many words are looked at for the folders it names.
+const MOST_WORDS: usize = 300;
 /// What phx sends in the name of the check begins with this.
 pub(crate) const FROM_CHECK: &str = "[phx · delivery check";
+
+/// A folder as it was, once it is read.
+type Began = watch::Receiver<Option<Arc<Start>>>;
 
 struct Delivery {
     id: String,
     /// Grows at each message and each check: what was asked before it answers to nobody.
     serial: u64,
-    /// The folder as it was; none where phx checks no files (the home folder).
-    began: Option<watch::Receiver<Option<Arc<Start>>>>,
+    /// The folder of the tab, unless it is the home folder, and every other project the agent went to.
+    places: Vec<(PathBuf, Began)>,
+    /// Where the last `cd` of the agent went.
+    at: PathBuf,
+    /// Files it edited that are in no project.
+    loose: Vec<PathBuf>,
+    /// The project being checked, those that changed, and what is still to be checked of them.
+    cwd: PathBuf,
+    changed: Vec<PathBuf>,
+    next: Vec<(PathBuf, Changes)>,
     began_at: i64,
     before: String,
     requests: Vec<String>,
@@ -43,7 +61,7 @@ struct Delivery {
     stop: watch::Sender<bool>,
     /// The card in the chat of the check that runs.
     card: Option<String>,
-    last: Option<Reviewed>,
+    last: Option<(PathBuf, Reviewed)>,
     /// Waits for the user to allow the commands.
     asking: Option<Seen>,
 }
@@ -63,6 +81,34 @@ async fn told(mut stop: watch::Receiver<bool>) {
     if stop.wait_for(|s| *s).await.is_err() {
         std::future::pending::<()>().await;
     }
+}
+
+fn begin(cwd: &Path, start: impl Future<Output = Start> + Send + 'static) -> (PathBuf, Began) {
+    let (tx, rx) = watch::channel(None);
+    tokio::spawn(async move { tx.send(Some(Arc::new(start.await))) });
+    (cwd.into(), rx)
+}
+
+/// The files and folders a call names. `at` follows its `cd`.
+fn named(input: &Input, at: &mut PathBuf) -> Vec<PathBuf> {
+    let text = |key: &str| input.get(key).and_then(Value::as_str).filter(|t| !t.is_empty());
+    let resolve = |at: &Path, name: &str| paths::resolve(at, &paths::expand_home(name));
+    let keys = ["file_path", "notebook_path", "path", "directory", "cwd"];
+    let mut all: Vec<PathBuf> = keys.into_iter().filter_map(text).map(|name| resolve(at, name)).collect();
+    let command = text("command").unwrap_or_default().replace("${HOME}", "~").replace("$HOME", "~");
+    let words = command.split(|c: char| c.is_whitespace() || ";|&()<>\"'`=".contains(c)).filter(|w| !w.is_empty());
+    let mut before = "";
+    for word in words.take(MOST_WORDS) {
+        let path = resolve(at, word);
+        if path.exists() {
+            if before == "cd" && path.is_dir() {
+                at.clone_from(&path);
+            }
+            all.push(path);
+        }
+        before = word;
+    }
+    all
 }
 
 /// The tasks of the agent, as a stage. `None` when it kept none.
@@ -131,7 +177,12 @@ fn lines(check: &Check) -> Vec<DeliveryLine> {
                 State::NotVerified => Mark::Unknown,
                 State::Failed => Mark::Fail,
             },
-            text: format!("{:?}: {}", s.id, s.seen),
+            text: format!(
+                "{:?}: {}{}",
+                s.id,
+                s.seen,
+                s.isolation.map_or(String::new(), |i| format!(" · {}", i.words()))
+            ),
             detail: String::new(),
         })
         .collect();
@@ -227,17 +278,18 @@ impl Engine {
             }
             return;
         }
-        let began = phx_trust::checks(&tab.cwd).then(|| {
-            let (tx, rx) = watch::channel(None);
-            let cwd = tab.cwd.clone();
-            tokio::spawn(async move { tx.send(Some(Arc::new(phx_trust::start(&cwd).await))) });
-            rx
-        });
+        let cwd = tab.cwd.clone();
+        let own = phx_trust::checks(&cwd).then(|| begin(&tab.cwd, async move { phx_trust::start(&cwd).await }));
         let said = tab.conversation().unwrap_or_default();
         let delivery = Delivery {
             id: Uuid::new_v4().to_string(),
             serial: 0,
-            began,
+            places: own.into_iter().collect(),
+            at: tab.cwd.clone(),
+            loose: vec![],
+            cwd: tab.cwd.clone(),
+            changed: vec![],
+            next: vec![],
             began_at: format::now_ms(),
             before: if said.is_empty() { String::new() } else { carried_over(&said, Carried::Previous) },
             requests: vec![text.into()],
@@ -252,6 +304,38 @@ impl Engine {
             asking: None,
         };
         self.deliveries.0.insert(id, delivery);
+    }
+
+    /// The agent calls tools: the projects they name, besides that of the tab, are checked too.
+    pub(crate) fn delivery_meets(&mut self, i: usize, content: &[Content]) {
+        let tab = &self.tabs[i];
+        let Some(d) = self.deliveries.0.get_mut(&tab.id) else { return };
+        for part in content {
+            let Content::ToolUse { name, input, .. } = part else { continue };
+            for path in named(input, &mut d.at) {
+                let within = |place: &Path| path.starts_with(place);
+                let project = phx_trust::project_of(&path);
+                let own = phx_trust::checks(&tab.cwd) && within(&tab.cwd);
+                match project {
+                    // A folder inside the tab's may be a repository of its own.
+                    Some(root) if !own || phx_trust::project_of(&tab.cwd).as_ref() != Some(&root) => {
+                        if !d.places.iter().any(|(p, _)| *p == root) {
+                            let (cwd, at) =
+                                (root.clone(), UNIX_EPOCH + Duration::from_millis(d.began_at.max(0) as u64));
+                            d.places.push(begin(&root, async move { phx_trust::started(&cwd, at).await }));
+                        }
+                    }
+                    None if !own && edits::edited_path(&tab.cwd, name, input).is_some() => {
+                        // What Claude Code keeps for itself, and what is outside the home folder, is no work of the user.
+                        let home = paths::home();
+                        if within(&home) && !within(&home.join(".claude")) && !d.loose.contains(&path) {
+                            d.loose.push(path);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
 
     /// Something the user wrote during the answer was taken in.
@@ -313,14 +397,30 @@ impl Engine {
         d.stop.send_replace(true);
         d.serial += 1;
         d.stop = watch::channel(false).0;
-        let (id, cwd, serial, began) = (tab.id.clone(), tab.cwd.clone(), d.serial, d.began.clone());
+        let (id, own, serial, places) = (tab.id.clone(), tab.cwd.clone(), d.serial, d.places.clone());
         let look = async move {
-            let Some(mut began) = began else { return Ok(Changes::default()) };
-            let start = began.wait_for(Option::is_some).await.ok().and_then(|s| s.clone());
-            let start = start.ok_or("the folder could not be read when the work began")?;
-            phx_trust::delivered(&cwd, &start).await
+            let (mut changed, mut failed) = (vec![], vec![]);
+            for (cwd, mut began) in places {
+                let start = began.wait_for(Option::is_some).await.ok().and_then(|s| s.clone());
+                let changes = match start {
+                    Some(start) => phx_trust::delivered(&cwd, &start).await,
+                    None => Err("the folder could not be read when the work began".into()),
+                };
+                match changes {
+                    Ok(changes) if changes.files.is_empty() => {}
+                    Ok(changes) => changed.push((cwd, changes)),
+                    Err(why) => failed.push(format!("{}: {why}", paths::tilde(&cwd))),
+                }
+            }
+            // The folder of the tab may hold the other projects, or be inside one: nothing is checked twice.
+            let real = own.canonicalize().unwrap_or_else(|_| own.clone());
+            let others: Vec<PathBuf> = changed.iter().map(|(p, _)| p.clone()).filter(|p| *p != own).collect();
+            let elsewhere =
+                |c: &Changes| c.files.iter().all(|f| others.iter().any(|p| real.join(&f.path).starts_with(p)));
+            changed.retain(|(p, c)| *p != own || !elsewhere(c));
+            (changed, failed)
         };
-        self.after(look, move |e, changes| e.delivery_changed(&id, serial, changes));
+        self.after(look, move |e, (changed, failed)| e.delivery_changed(&id, serial, changed, failed));
         true
     }
 
@@ -336,19 +436,35 @@ impl Engine {
         tasks::left(had, &tab.tasks)
     }
 
-    fn delivery_changed(&mut self, tab: &str, serial: u64, changes: Result<Changes, String>) {
+    /// What was edited in no project, or could not be read, is said: silence would look like a yes.
+    fn delivery_unseen(&mut self, i: usize, failed: &[String]) {
+        let Some(d) = self.deliveries.0.get_mut(&self.tabs[i].id) else { return };
+        let since = UNIX_EPOCH + Duration::from_millis(d.began_at.max(0) as u64);
+        let written = |p: &PathBuf| p.metadata().and_then(|m| m.modified()).is_ok_and(|m| m >= since);
+        let loose = std::mem::take(&mut d.loose).into_iter().filter(written);
+        let mut all: Vec<String> = loose.map(|p| format!("{}: it is in no git project", paths::tilde(&p))).collect();
+        all.extend_from_slice(failed);
+        if !all.is_empty() {
+            self.tabs[i].notice(format!("not verified · {}", all.join(" · ")), Tone::Error);
+        }
+    }
+
+    fn delivery_changed(&mut self, tab: &str, serial: u64, mut changed: Vec<(PathBuf, Changes)>, failed: Vec<String>) {
         let Some(i) = self.checking(tab, serial) else { return };
         let open = self.left(i);
         let answer = self.last_answer(i);
         let blocked = tasks::blocked(&answer);
         let when = (format::now_ms(), Instant::now());
-        let changes = match changes {
-            Ok(changes) => changes,
-            Err(why) => {
-                self.card(i, DeliveryState::Stopped, format!("not checked: {why}"));
-                return self.delivery_over(i);
-            }
-        };
+        self.delivery_unseen(i, &failed);
+        if changed.is_empty() && !failed.is_empty() {
+            return self.delivery_over(i);
+        }
+        let all = changed.iter().map(|(p, _)| p.clone()).collect();
+        let own = self.tabs[i].cwd.clone();
+        let (cwd, changes) = if changed.is_empty() { (own, Changes::default()) } else { changed.remove(0) };
+        if let Some(d) = self.deliveries.0.get_mut(tab) {
+            (d.cwd, d.changed, d.next) = (cwd, all, changed);
+        }
         let quiet = changes.files.is_empty();
         // A question, or a plan that waits for a yes.
         if quiet && blocked.is_none() && (open.is_empty() || answer.trim_end().ends_with('?')) {
@@ -371,8 +487,16 @@ impl Engine {
             let seen = Seen { changes, plan: Plan::default(), when };
             return self.delivery_told(i, seen, (vec![], vec![]), None, 0, false);
         }
+        self.delivery_check(i, changes);
+    }
+
+    /// Checks one of the projects that changed.
+    fn delivery_check(&mut self, i: usize, changes: Changes) {
         self.card(i, DeliveryState::Checking, "reading what changed".into());
-        let (cwd, id) = (self.tabs[i].cwd.clone(), tab.to_string());
+        let id = self.tabs[i].id.clone();
+        let Some(d) = self.deliveries.0.get(&id) else { return };
+        let (cwd, serial, when) = (d.cwd.clone(), d.serial, (format::now_ms(), Instant::now()));
+        let project = cwd.clone();
         let look = async move {
             let plan = phx_trust::commands(&cwd, &changes).await.unwrap_or_default();
             let changed = phx_trust::command_changed(&cwd, &changes).await;
@@ -389,14 +513,17 @@ impl Engine {
             } else {
                 "may phx run these commands of the project at the end of each work?"
             };
+            let why = format!("{why} They run {}.", e.settings.isolation.words());
             if !e.judges("Bash") {
-                return e.delivery_ask(i, seen, why);
+                return e.delivery_ask(i, seen, &why);
             }
             // The commands come from files of the project, which nobody vouched for: never judged as ordinary.
             e.card(i, DeliveryState::Checking, "the reviewer is judging the commands of the check".into());
             let commands: Vec<String> = seen.plan.commands.iter().map(phx_trust::Planned::shown).collect();
             let input = serde_json::json!({ "command": commands.join("\n") });
             let mut case = e.case(i, "Bash", input.as_object().unwrap_or(&Default::default()), None);
+            case.work |= work::is_work(&project);
+            case.cwd = project;
             case.description = Some("phx checks the finished work with the types and the tests of the project".into());
             case.danger =
                 Some(if changed { "the command was changed in this same work" } else { "code of the project" }.into());
@@ -409,7 +536,7 @@ impl Engine {
                         e.tabs[i].notice(line, Tone::Info);
                         e.delivery_run(i, seen, judged.allowed);
                     }
-                    Err(_) => e.delivery_ask(i, seen, why),
+                    Err(_) => e.delivery_ask(i, seen, &why),
                 }
             });
         });
@@ -439,7 +566,7 @@ impl Engine {
         }
         let Some(seen) = d.asking.take() else { return Err("This was already answered.".into()) };
         if what == "always"
-            && let Err(e) = consent::give(&tab.cwd, &seen.plan)
+            && let Err(e) = consent::give(&d.cwd, &seen.plan)
         {
             self.error(format!("could not keep your answer: {e}"));
         }
@@ -449,11 +576,13 @@ impl Engine {
 
     fn delivery_run(&mut self, i: usize, seen: Seen, may: bool) {
         let tab = &self.tabs[i];
-        let (id, cwd) = (tab.id.clone(), tab.cwd.clone());
+        let id = tab.id.clone();
         let Some(d) = self.deliveries.0.get(&id) else { return };
+        let cwd = d.cwd.clone();
         let (serial, stop, again) = (d.serial, d.stop.subscribe(), d.round < ROUNDS);
         self.card(i, DeliveryState::Checking, "checking the types".into());
         let (me, of) = (self.me.clone(), id.clone());
+        let how = may.then_some(self.settings.isolation);
         let mut tell = move |stage: &Stage| {
             if stage.id == StageId::Types {
                 let of = of.clone();
@@ -465,7 +594,7 @@ impl Engine {
             }
         };
         let work = async move {
-            let ran = phx_trust::verify(&cwd, &seen.changes, &seen.plan, may, &stop, &mut tell).await;
+            let ran = phx_trust::verify(&cwd, &seen.changes, &seen.plan, how, &stop, &mut tell).await;
             (seen, ran)
         };
         self.after(work, move |e, (seen, ran)| {
@@ -483,7 +612,10 @@ impl Engine {
         let tab = &self.tabs[i];
         let Some(d) = self.deliveries.0.get(&tab.id) else { return };
         let builder = tab.model_name().to_string();
-        let of_stage = |s: &Stage| format!("{:?}: {:?}. {} [{}]", s.id, s.state, s.seen, s.how);
+        let of_stage = |s: &Stage| {
+            let ran = s.isolation.map_or(String::new(), |i| format!(" · {}", i.words()));
+            format!("{:?}: {:?}. {} [{}{ran}]", s.id, s.state, s.seen, s.how)
+        };
         let mut facts: Vec<String> = ran.0.iter().map(of_stage).collect();
         facts.extend(tab.blocks.iter().filter_map(|b| match &**b {
             Block::Tool(t) if t.status == ToolStatus::Denied && t.started_at >= d.began_at => {
@@ -493,21 +625,30 @@ impl Engine {
             }
             _ => None,
         }));
+        let others: Vec<String> = d.changed.iter().filter(|p| **p != d.cwd).map(|p| paths::tilde(p)).collect();
+        if !others.is_empty() {
+            facts.push(format!(
+                "This work also changed other projects, and each is checked by itself: {}. Leave out what was asked for them: it is not missing here.",
+                others.join(", ")
+            ));
+        }
+        let last = d.last.clone().filter(|(of, _)| *of == d.cwd).map(|(_, last)| last);
         let lines: u32 = seen.changes.files.iter().map(|f| f.added + f.removed).sum();
         let work = Work {
-            cwd: tab.cwd.clone(),
+            cwd: d.cwd.clone(),
             model: builder,
             before: d.before.clone(),
             requests: d.requests.clone(),
             plan: tab.tasks.iter().map(|t| t.content.clone()).collect(),
             dropped: d.dropped.clone(),
-            rules: rules::prompt(&tab.cwd, false, false).unwrap_or_default(),
+            rules: rules::prompt(&d.cwd, false, false).unwrap_or_default(),
             files: seen.changes.files.iter().map(|f| format!("{} ({:?})", f.path, f.what)).collect(),
-            small: seen.changes.files.len() <= 2 && lines <= 30 && tab.tasks.is_empty() && d.last.is_none(),
-            last: d.last.clone().map(|last| (last, answer)),
+            small: seen.changes.files.len() <= 2 && lines <= 30 && tab.tasks.is_empty() && last.is_none(),
+            last: last.map(|last| (last, answer)),
             ..Work::default()
         };
-        let (id, serial, stop, began) = (tab.id.clone(), d.serial, d.stop.subscribe(), d.began.clone());
+        let began = d.places.iter().find(|(p, _)| *p == d.cwd).map(|(_, began)| began.clone());
+        let (id, serial, stop) = (tab.id.clone(), d.serial, d.stop.subscribe());
         let who = choices::label(review::reviewer(&work.model)).to_string();
         self.card(i, DeliveryState::Checking, format!("{who} is comparing it with what you asked"));
         let look = async move {
@@ -576,7 +717,7 @@ impl Engine {
             if let Ok(r) = reviewed {
                 (items, reviewer) = (r.items.clone(), Some(r.model.clone()));
                 findings.extend(r.findings.clone());
-                d.last = Some(r);
+                d.last = Some((d.cwd.clone(), r));
             }
         }
         let asked = Asked { by: By::Phx, request: d.requests.join(" · "), said };
@@ -587,8 +728,7 @@ impl Engine {
             reviewer,
             items,
         };
-        let check =
-            phx_trust::conclude(&tab.cwd, asked, seen.changes, (stages, findings), moved, seen.when, Some(told));
+        let check = phx_trust::conclude(&d.cwd, asked, seen.changes, (stages, findings), moved, seen.when, Some(told));
         let kept = phx_trust::keep(&check);
         let failed = check.verdict == Verdict::Rejected;
         let again = failed && d.round < ROUNDS;
@@ -605,6 +745,13 @@ impl Engine {
         });
         self.told("the check", kept.map_err(std::io::Error::other));
         if !again {
+            if let Some(d) = self.deliveries.0.get_mut(&self.tabs[i].id)
+                && !d.next.is_empty()
+            {
+                let (cwd, changes) = d.next.remove(0);
+                (d.cwd, d.card) = (cwd, None);
+                return self.delivery_check(i, changes);
+            }
             let words = if failed { "Not finished: see what is left" } else { "The work was checked" };
             self.notify_delivery(i, words);
             return self.delivery_over(i);
@@ -628,6 +775,11 @@ impl Engine {
     fn card(&mut self, i: usize, state: DeliveryState, title: String) -> String {
         let tab = &mut self.tabs[i];
         let Some(d) = self.deliveries.0.get_mut(&tab.id) else { return String::new() };
+        let title = match (d.cwd == tab.cwd, title.is_empty()) {
+            (true, _) => title,
+            (_, true) => paths::tilde(&d.cwd),
+            _ => format!("{} · {title}", paths::tilde(&d.cwd)),
+        };
         let id = d.card.get_or_insert_with(|| next_id("b")).clone();
         let known = tab.blocks.iter().any(|b| b.id() == id);
         if !known {
@@ -656,6 +808,26 @@ impl Engine {
         }
         self.tabs[i].unread = true;
         shell::notify(&format!("phx · {}", self.tabs[i].name), words, false);
+    }
+
+    pub(crate) fn set_isolation(&mut self, how: &str) {
+        self.settings.isolation = match how {
+            "on" => Isolation::On,
+            "net" => Isolation::Net,
+            "off" => Isolation::Off,
+            "" => {
+                let now = self.settings.isolation.words();
+                return self.info(format!("the commands that check a project run {now} · /isolation on|net|off"));
+            }
+            _ => return self.error("use /isolation on, /isolation net or /isolation off"),
+        };
+        // The page of CodeTrust and the servers of the agents read it from the file, and may be about to.
+        self.save_settings();
+        self.info(match self.settings.isolation {
+            Isolation::On => "the commands that check a project run isolated: no network, and they write only in the project",
+            Isolation::Net => "the commands that check a project run isolated, and may use the network · /isolation on takes it away",
+            Isolation::Off => "the commands that check a project run without isolation: they reach your files and the network · /isolation on turns it on",
+        });
     }
 
     pub(crate) fn set_delivery(&mut self, on: bool) {

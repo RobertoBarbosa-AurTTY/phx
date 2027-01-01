@@ -1,11 +1,11 @@
-import { type Check, compare, deliveries, type Finding, type Now, place, previous, STAGES, type Stage, totals } from "@/lib/codetrust";
-import { BUTTON, HEADS, SIDE, StageMark, took, VerdictMark } from "./parts";
+import { type Check, compare, deliveries, type Finding, ISOLATION, type Isolation, isolationOf, type Now, place, previous, STAGES, type Stage, totals } from "@/lib/codetrust";
+import { BUTTON, HEADS, IsolationMark, SIDE, StageMark, took, VerdictMark } from "./parts";
 
 const folder = (cwd: string) => cwd.split(/[\\/]/).findLast(Boolean) ?? cwd;
 const when = (at: number) => new Date(at).toLocaleString("en-GB", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
 /** What changed and what would run on it; while a check runs, its stages. */
-export function Next({ now, running }: { now?: Now; running?: Stage[] }) {
+export function Next({ now, running, onIsolation }: { now?: Now; running?: Stage[]; onIsolation: (to: Isolation) => void }) {
   if (running) {
     const at = STAGES[running.length];
     return (
@@ -15,6 +15,7 @@ export function Next({ now, running }: { now?: Now; running?: Stage[] }) {
             <span className="block font-bold text-white capitalize">{id}</span>
             {running[i] ? <StageMark state={running[i].state} /> : id === at ? <StageMark state="running" /> : <span className="text-dim">next</span>}
             {running[i] && <span className="block truncate text-xs text-dim" title={running[i].seen}>{running[i].seen}</span>}
+            {running[i]?.isolation && <IsolationMark of={running[i].isolation} />}
           </li>
         ))}
       </ul>
@@ -36,6 +37,22 @@ export function Next({ now, running }: { now?: Now; running?: Stage[] }) {
           </li>
         ))}
       </ul>
+      <p className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line/50 pt-2.5">
+        <label className="flex items-center gap-2">
+          <span className="text-dim">They run</span>
+          <select value={now.isolation} onChange={(e) => onIsolation(e.target.value as Isolation)} title="The same as /isolation in the chat, for every project" className="cursor-pointer rounded border border-line bg-bg px-1.5 py-0.5 text-white">
+            {(Object.keys(ISOLATION) as Isolation[]).map((i) => (
+              <option key={i} value={i}>
+                {ISOLATION[i]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span className={`text-xs ${now.isolation === "off" ? "text-red" : "text-dim"}`}>
+          {now.isolation === "off" ? "They reach your files and the network: check only code that you would run." : "They write only in the project, and do not see your other files."}
+        </span>
+      </p>
+      {now.problem && <p className="mt-1.5 border-l-2 border-red pl-2.5">They would not run: {now.problem}</p>}
       {now.plan.missing.map(([stage, why]) => (
         <p key={stage + why} className="mt-1.5 border-l-2 border-yellow pl-2.5">
           {stage} · {why}
@@ -64,11 +81,12 @@ const Group = ({ name, list, color }: { name: string; list: Finding[]; color: st
   );
 
 /** Every check, and what became of the findings of the one before. */
-export function Checks({ all, check, now, running, onPick, onOpen }: { all: Check[]; check?: Check; now?: Now; running?: Stage[]; onPick: (id: string) => void; onOpen: () => void }) {
+export function Checks({ all, check, now, running, onIsolation, onPick, onOpen }: { onIsolation: (to: Isolation) => void; all: Check[]; check?: Check; now?: Now; running?: Stage[]; onPick: (id: string) => void; onOpen: () => void }) {
   const sum = totals(all);
   const models = deliveries(all);
   const before = check && previous(check, all);
   const change = check && before && compare(check, before);
+  const ran = check && isolationOf(check);
   const tiles = [
     [sum.approved, "approved"],
     [sum.warnings, "with warnings"],
@@ -79,7 +97,7 @@ export function Checks({ all, check, now, running, onPick, onOpen }: { all: Chec
   return (
     <>
       <div className="min-w-0 flex-1 overflow-y-auto p-5 text-[13px]">
-        <Next now={now} running={running} />
+        <Next now={now} running={running} onIsolation={onIsolation} />
         {all.length > 0 && (
           <>
             <dl className="mb-5 grid grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))] gap-2.5">
@@ -165,6 +183,11 @@ export function Checks({ all, check, now, running, onPick, onOpen }: { all: Chec
           <p className="mt-2">
             <VerdictMark verdict={check.verdict} />
           </p>
+          {ran && (
+            <p className="mt-1">
+              <IsolationMark of={ran} />
+            </p>
+          )}
           {change && before ? (
             <>
               <p className="mt-4 text-dim">Compared with #{before.number}, the one before in this folder:</p>

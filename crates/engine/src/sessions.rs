@@ -566,6 +566,9 @@ impl Engine {
             let text = with_reply(&q.text, q.reply.as_ref());
             self.delivery_joined(i, text);
         }
+        if let SessionEvent::Assistant { content, .. } = &event {
+            self.delivery_meets(i, content);
+        }
         self.attention(i, &event);
         self.watch_agents(i, &event);
         self.tabs[i].apply(event.clone(), gathered);

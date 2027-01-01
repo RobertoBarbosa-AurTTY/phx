@@ -664,6 +664,10 @@ fn cards(s: &Screen) -> Vec<(String, u64)> {
     s.blocks.iter().filter(of).map(|b| (b["state"].as_str().unwrap().into(), b["round"].as_u64().unwrap())).collect()
 }
 
+fn last_card(s: &Screen) -> &Value {
+    s.blocks.iter().rfind(|b| b["kind"] == "delivery").unwrap()
+}
+
 fn reviews(home: &Path) -> Vec<String> {
     log(home).iter().filter_map(|l| l["review"].as_str().map(String::from)).collect()
 }
@@ -770,6 +774,44 @@ fn a_model_that_never_finishes_is_told_to_the_user() {
 }
 
 #[test]
+fn a_work_outside_the_folder_of_the_tab_is_checked_where_it_was_done() {
+    sandboxed("a_work_outside_the_folder_of_the_tab_is_checked_where_it_was_done", |home| async move {
+        for name in ["one", "two", "read"] {
+            let repo = home.join(name);
+            std::fs::create_dir_all(&repo).unwrap();
+            std::fs::write(repo.join("old.py"), "old\n").unwrap();
+            let git = |args: &[&str]| std::process::Command::new("git").args(args).current_dir(&repo).output().unwrap();
+            assert!(git(&["init", "-q"]).status.success());
+            git(&["add", "."]);
+            git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"]);
+        }
+        // Of the user, from before: it is not of the work.
+        std::fs::write(home.join("one/old.py"), "mine\n").unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let edit = |path: PathBuf| json!(["Edit", {"file_path": path, "old_string": "a", "new_string": "b"}]);
+        let turn = json!({
+            "calls": [["Bash", {"command": "cd one && ls; cat ~/read/old.py"}], edit(home.join("two/b.py")), edit(home.join("loose.txt"))],
+            "files": {"one/a.py": "the_end = 1\n", "two/b.py": "the_end = 2\n", "loose.txt": "x\n"},
+        });
+        write(&home, "turns.json", json!([turn]));
+        let good = |file: &str, quote: &str| json!({"items": [item("it", "delivered", file, quote)], "problems": []});
+        write(&home, "reviews.json", json!([good("a.py", "the_end = 1"), good("b.py", "the_end = 2")]));
+        let mut s = Screen::open(Place::Window, &home);
+        s.say("both #work").await;
+        s.until("both checks", |s| cards(s) == [("done".into(), 1), ("done".into(), 1)]).await;
+        let kept: Vec<(Value, usize)> =
+            checks(&home).iter().map(|c| (c["cwd"].clone(), c["files"].as_array().unwrap().len())).collect();
+        assert_eq!(kept, [(json!(home.join("one")), 1), (json!(home.join("two")), 1)]);
+        let titles: Vec<&str> =
+            s.blocks.iter().filter(|b| b["kind"] == "delivery").map(|b| b["title"].as_str().unwrap()).collect();
+        assert_eq!(titles, ["~/one · 1 of 1 delivered", "~/two · 1 of 1 delivered"]);
+        assert!(reviews(&home)[0].contains("each is checked by itself: ~/two"));
+        assert!(s.said("notice", "not verified · ~/loose.txt: it is in no git project"));
+        s.phx.close().await;
+    });
+}
+
+#[test]
 fn a_question_a_stop_and_what_needs_the_user_do_not_go_back() {
     sandboxed("a_question_a_stop_and_what_needs_the_user_do_not_go_back", |home| async move {
         let good = json!({"items": [item("it", "delivered", "a.py", "the_end = 1")], "problems": []});
@@ -853,13 +895,17 @@ fn the_commands_of_a_project_run_only_with_leave() {
                 {"files": {"a.js": "the_end = 1;\n"}},
                 {"files": {"a.js": "the_end = 1; \n", "package.json": package("exit 1")}},
                 {"files": {"a.js": "the_end = 1;  \n", "package.json": package("echo '# pass 2'")}},
+                {"files": {"a.js": "the_end = 1;   \n"}},
             ]),
         );
         let ran = || std::fs::read_to_string(home.join("ran")).unwrap_or_default().lines().count();
         let mut s = Screen::open(Place::Window, &work);
+        // What it writes to tell that it ran is outside of the project.
+        s.say("/isolation off").await;
         s.say("one #work").await;
         s.until("the question", |s| cards(s) == [("ask".into(), 1)]).await;
         let card = s.blocks.last().unwrap().clone();
+        assert!(card["title"].as_str().unwrap().ends_with("They run not isolated."), "{card}");
         assert_eq!((card["commands"].clone(), ran()), (json!(["npm test"]), 0));
         let press = |what: &str, card: &Value| json!({"do": "action", "id": format!("delivery:{what}:{}", card["id"].as_str().unwrap())});
         s.ask(press("always", &card)).await;
@@ -885,6 +931,19 @@ fn the_commands_of_a_project_run_only_with_leave() {
         s.until("the end, without a question", |s| cards(s).len() == 4 && cards(s)[3].0 == "done").await;
         assert!(ran() == 3 && s.said("notice", "Opus allowed the commands of the check: only the tests"));
         assert!(reviews(&home).iter().any(|r| r.contains("the command was changed in this same work")));
+        assert!(last_card(&s)["lines"].to_string().contains("2 passed, 0 failed, 0 skipped · not isolated"));
+
+        // Isolated, it does not reach the folder above. Where that is not possible, it does not run at all.
+        write(&home, "reviews.json", json!([good]));
+        s.say("/autoapprove off").await;
+        s.say("/isolation on").await;
+        s.say("five #work").await;
+        s.until("the end", |s| cards(s).len() == 5 && cards(s)[4].0 == "done").await;
+        let lines = last_card(&s)["lines"].to_string();
+        assert!(
+            ran() == 3 && (lines.contains("isolated, without network") || lines.contains("/isolation off")),
+            "{lines}"
+        );
         s.phx.close().await;
     });
 }

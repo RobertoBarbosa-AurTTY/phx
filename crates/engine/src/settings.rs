@@ -2,6 +2,7 @@
 use phx_base::{files, paths};
 use phx_domain::model::ORCHESTRATOR;
 use phx_domain::session::PlanLimits;
+use phx_trust::Isolation;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -44,11 +45,13 @@ pub struct Settings {
     pub delivery: bool,
     /// The reviewer answers what the agents ask leave for.
     pub autoapprove: bool,
+    /// How the commands that check a project run.
+    pub isolation: Isolation,
 }
 
 impl Settings {
     /// Names as in `config.json`.
-    fn values(&self) -> [(&'static str, Value); 10] {
+    fn values(&self) -> [(&'static str, Value); 11] {
         [
             ("theme", json!(self.theme)),
             ("model", json!(self.model)),
@@ -60,6 +63,7 @@ impl Settings {
             ("prune", json!(self.prune)),
             ("delivery", json!(self.delivery)),
             ("autoapprove", json!(self.autoapprove)),
+            ("isolation", json!(self.isolation)),
         ]
     }
 
@@ -81,6 +85,7 @@ impl Settings {
             prune: get(from, "prune").unwrap_or(true),
             delivery: get(from, "delivery").unwrap_or(true),
             autoapprove: get(from, "autoapprove").unwrap_or(false),
+            isolation: get(from, "isolation").unwrap_or_default(),
         }
     }
 
@@ -184,6 +189,10 @@ mod tests {
     fn what_is_missing_or_silly_takes_its_default() {
         let s = Settings::read(&Map::new());
         assert_eq!((s.redact, s.effort.as_str(), s.model.as_str()), (true, "low", ORCHESTRATOR));
+        assert_eq!(s.isolation, Isolation::default());
+        for (kept, is) in [("net", Isolation::Net), ("off", Isolation::Off), ("silly", Isolation::default())] {
+            assert_eq!(Settings::read(json!({"isolation": kept}).as_object().unwrap()).isolation, is);
+        }
         let new = json!({"model": "opus", "agent": null, "redact": false, "effort": "silly"});
         let s = Settings::read(new.as_object().unwrap());
         assert_eq!((s.model.as_str(), s.agent.clone(), s.redact, s.effort.as_str()), ("opus", None, false, "low"));

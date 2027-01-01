@@ -1,6 +1,7 @@
 //! Lets an agent ask whether what it changed is verified. It runs the types and the tests of the project, so it asks for
 //! permission as a command does. `CTUI_PROJECT_DIR` is its folder.
 use super::required;
+use crate::settings::Settings;
 use anyhow::{Context, anyhow, bail};
 use phx_base::env;
 use phx_domain::session::Input;
@@ -19,7 +20,7 @@ static FAILED: AtomicU32 = AtomicU32::new(0);
 pub fn tools() -> Value {
     json!([{
         "name": CHECK,
-        "description": "Verifies everything that is different from the last commit, with the project's own tools: checks the types and runs the tests. Call it once when you finish changing code, before you say that it is done; it may take minutes. The verdict comes from what ran, not from your summary. Correct what it confirms and call it again. Never weaken a test or a setting to pass, and tell the user what was not verified.",
+        "description": "Verifies everything that is different from the last commit, with the project's own tools: checks the types and runs the tests. Call it once when you finish changing code, before you say that it is done; it may take minutes. The verdict comes from what ran, not from your summary. Correct what it confirms and call it again. The commands run apart from the rest of the computer, usually without network: only the user changes that, with /isolation. Never weaken a test or a setting to pass, and tell the user what was not verified.",
         "inputSchema": {"type": "object", "required": ["summary"], "properties": {
             "summary": {"type": "string", "description": "what you changed and what you believe works, in one or two sentences: it is shown to the user beside what was seen"}
         }},
@@ -35,7 +36,8 @@ pub async fn call(tool: &str, args: &Input) -> anyhow::Result<String> {
     let cwd = cwd.context("the project's folder is gone")?;
     let (_going, stop) = watch::channel(false);
     let asked = Asked { by: By::Agent, request: String::new(), said };
-    let check = phx_trust::check(&cwd, asked, stop, |_| {}).await.map_err(|e| anyhow!(e))?;
+    let check =
+        phx_trust::check(&cwd, asked, Settings::load().isolation, stop, |_| {}).await.map_err(|e| anyhow!(e))?;
     Ok(phx_trust::report(&check) + &enough(&FAILED, check.verdict))
 }
 

@@ -9,6 +9,7 @@ license=('MIT')
 depends=('webkit2gtk-4.1' 'gtk3')
 makedepends=('rust' 'cargo' 'nodejs' 'npm')
 optdepends=(
+  'bubblewrap: checks finished work isolated from your files and the network'
   'python: the books (phx setup books) and the voice (phx setup voice)'
 )
 options=('!lto')

@@ -627,7 +627,7 @@ impl Engine {
         }
     }
 
-    fn save_settings(&mut self) {
+    pub(crate) fn save_settings(&mut self) {
         if self.settings != self.saved {
             let done = self.settings.save(&self.saved);
             self.told("the settings", done);

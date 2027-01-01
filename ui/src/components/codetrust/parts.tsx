@@ -1,4 +1,4 @@
-import type { Finding, Item, StageState, Verdict } from "@/lib/codetrust";
+import { type Finding, ISOLATION, type Isolation, type Item, type StageState, type Verdict } from "@/lib/codetrust";
 import { Icon } from "../icons";
 
 type Look = readonly [Parameters<typeof Icon>[0]["name"], string, string];
@@ -32,6 +32,9 @@ const Shown = ({ look: [icon, color, word] }: { look: Look }) => (
 );
 export const StageMark = ({ state }: { state: StageState | "running" }) => <Shown look={STATE[state]} />;
 export const ItemMark = ({ state }: { state: Item["state"] }) => <Shown look={ITEM[state]} />;
+const WALLS: Record<Isolation, string> = { on: "text-green", net: "text-yellow", off: "text-red" };
+/** Whether the commands could reach the files of the user and the network. */
+export const IsolationMark = ({ of }: { of: Isolation }) => <span className={`text-xs ${WALLS[of]}`}>{ISOLATION[of]}</span>;
 export const VerdictMark = ({ verdict }: { verdict: Verdict }) => <Shown look={VERDICT[verdict]} />;
 
 const SEVERITY: Record<Finding["severity"], string> = { high: "text-red", medium: "text-yellow", low: "text-dim" };

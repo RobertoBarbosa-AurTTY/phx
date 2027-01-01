@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { type Check, claims, compare, correction, deliveries, type Finding, place, previous, type StageState, totals } from "./codetrust";
+import { type Check, claims, compare, correction, deliveries, type Finding, isolationOf, place, previous, type StageState, totals } from "./codetrust";
 
 const finding = (title: string, stage: Finding["stage"] = "types", line = 1): Finding => ({ stage, severity: "high", blocks: true, title, file: "a.ts", line, evidence: "" });
 const check = (number: number, findings: Finding[], types: StageState = "failed", cwd = "/a"): Check => ({
@@ -46,4 +46,11 @@ test("what the conversation claims, and what it is asked to correct", () => {
   expect(claims([])).toEqual({ request: "", said: "" });
   expect(correction(check(1, []))).toContain("CodeTrust: REJECTED");
   expect([place(finding("a")), place({ ...finding("a"), file: null })]).toEqual(["a.ts:1", "–"]);
+});
+
+test("a check is as isolated as its least isolated stage", () => {
+  const of = (...all: ("on" | "net" | "off" | undefined)[]) => isolationOf({ stages: all.map((isolation) => ({ id: "tests", state: "verified", seen: "", how: "", ms: 0, isolation })) } as unknown as Check);
+  expect(of(undefined, "on", "on")).toBe("on");
+  expect(of(undefined, "on", "off")).toBe("off");
+  expect(of(undefined, undefined)).toBeUndefined();
 });

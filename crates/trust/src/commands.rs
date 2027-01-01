@@ -2,6 +2,7 @@
 //! comes from a model.
 use crate::StageId;
 use crate::changes::Changes;
+use crate::isolation::{self, Isolation};
 use phx_base::{paths, shell};
 use phx_domain::test_runner;
 use regex::Regex;
@@ -225,10 +226,19 @@ pub fn plan(cwd: &Path, changes: &Changes) -> Plan {
 }
 
 /// Runs it as a server of integration would: once, without colors, and without what this computer keeps in its variables.
-pub async fn run(cwd: &Path, planned: &Planned, limit: Duration, stop: impl Future<Output = ()>) -> shell::Output {
+pub async fn run(
+    cwd: &Path,
+    planned: &Planned,
+    isolation: Isolation,
+    limit: Duration,
+    stop: impl Future<Output = ()>,
+) -> shell::Output {
     let dir = cwd.join(&planned.dir);
-    let mut cmd = shell::command("sh");
-    cmd.arg("-c").arg(&planned.line).current_dir(&dir).env_clear();
+    let mut cmd = match isolation::shell_in(cwd, &dir, &planned.line, isolation) {
+        Ok(cmd) => cmd,
+        Err(why) => return shell::Output { text: why, code: 127, cut: false },
+    };
+    cmd.env_clear();
     cmd.envs(std::env::vars_os().filter(|(name, _)| {
         let name = name.to_string_lossy().to_uppercase();
         KEPT.contains(&name.as_str()) || name.starts_with("LC_")
@@ -237,7 +247,7 @@ pub async fn run(cwd: &Path, planned: &Planned, limit: Duration, stop: impl Futu
     let own = up(&dir, cwd).map(|d| d.join("node_modules/.bin")).filter(|d| d.is_dir());
     let path: OsString =
         std::env::join_paths(own.chain(std::env::split_paths(shell::path()))).unwrap_or_else(|_| shell::path().into());
-    cmd.env("PATH", path).envs([("CI", "1"), ("NO_COLOR", "1")]);
+    cmd.env("PATH", path).envs([("CI", "1"), ("NO_COLOR", "1")]).envs(isolation::variables(isolation));
     shell::finish(cmd, limit, stop).await
 }
 
@@ -409,7 +419,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         write(dir.path(), "node_modules/.bin/x", "");
         let line = Planned { stage: StageId::Tests, dir: String::new(), line: "env".into() };
-        let out = run(dir.path(), &line, Duration::from_secs(10), std::future::pending()).await;
+        let out = run(dir.path(), &line, Isolation::Off, Duration::from_secs(10), std::future::pending()).await;
         let names: BTreeSet<&str> = out.text.lines().filter_map(|l| Some(l.split_once('=')?.0)).collect();
         // CARGO_MANIFEST_DIR is one that cargo gives to this test, and that nobody listed.
         assert!(names.contains("CI") && names.contains("HOME") && !names.contains("CARGO_MANIFEST_DIR"), "{names:?}");

@@ -40,6 +40,10 @@ pub(crate) const OWN: &[(&str, &str)] = &[
         "delivery",
         "checks each work when the model says it is done, and sends back what is not finished: /delivery on|off",
     ),
+    (
+        "isolation",
+        "where the commands that check a project run: apart from your files and without network (on), with network (net), or as any other (off) · /isolation on|net|off",
+    ),
     ("autoapprove", "a reviewer (another model) judges what agents ask leave for, instead of you: /autoapprove on|off"),
     ("flows", "rules and flows for every agent (e.g. when done → tests → commit → push)"),
     ("rules", "what you taught phx about how to work, for every model · /rules forget <number>"),
@@ -303,6 +307,7 @@ impl Engine {
             "tickets" => self.open_tickets(arg == "all"),
             "notes" => drop(self.show(Open::Notes(notes::list(&notes::folder())))),
             "delivery" => self.set_delivery(switch(self.settings.delivery)),
+            "isolation" => self.set_isolation(arg),
             "autoapprove" => self.set_autoapprove(switch(self.settings.autoapprove)),
             "economy" => self.set_prune(switch(self.settings.prune)),
             "model" if arg.is_empty() => drop(self.show(Open::Models)),
