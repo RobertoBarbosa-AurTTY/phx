@@ -11,17 +11,20 @@ made up, and what the models say follows a script.</sub>
 
 | | Where | What it is |
 |---|---|---|
-| Chat | both | Claude Code and other models in your folder, in up to 9 tabs, with permissions, tickets and undo |
+| [Chat](docs/USING.md#the-chat) | both | Claude Code and other models in your folder, in up to 9 tabs, with permissions, tickets and undo |
 | [Architecture](#architecture) | window | The parts of the project, the technologies, the PRD, the SPEC and the rules the agents read |
-| Studio | window | Design the screens; the agent builds them as they were drawn |
+| [Studio](docs/USING.md#architecture-and-studio) | window | Design the screens; the agent builds them as they were drawn |
 | [AgentOps](#agentops) | window | Who works on a request, on what and since when |
 | [CodeGraph](#codegraph) | window; tools for Claude Code | What TypeScript, JavaScript, Python, Rust and Go code is made of, and what a change reaches |
 | [CodeTrust](#codetrust) | window; a tool for Claude Code | Whether a change is verified, by what ran: TypeScript, JavaScript and Rust ([others](#languages) only in part) |
-| Memory and library | both (the maps: window) | What is remembered, and your books, at hand for you and the agents |
-| Voice | window | Talk to the chat and hear the answer |
+| [Memory](docs/USING.md#memory) and [library](docs/USING.md#library) | both (the maps: window) | What is remembered, and your books, at hand for you and the agents |
+| [Voice](docs/USING.md#voice) | window | Talk to the chat and hear the answer |
 
 The window opens no TCP port but the model proxy on `127.0.0.1`; what you send is masked first; what spends money, sends
-code out or changes files asks first.
+code out or changes files asks first. The voice reads the answers with an online service:
+[what leaves this computer](docs/USING.md#what-leaves-this-computer).
+
+**[Using phx](docs/USING.md)** has the rest: the chat, agents, rules, flows, tickets, memory, library, Studio, voice, costs and files.
 
 ## Screens
 
@@ -354,7 +357,7 @@ open is not checked.
 
 ## Working on phx
 
-`AGENTS.md` has the crate map and the rules; `docs/` has [the architecture](docs/ARCHITECTURE.md),
+[`AGENTS.md`](AGENTS.md) has the crate map and the rules; `docs/` has [the architecture](docs/ARCHITECTURE.md),
 [how to make common changes](docs/CHANGING.md) and [testing](docs/TESTING.md).
 
 ## License

@@ -40,6 +40,7 @@ A fresh clone does not compile until the page is built (`ui/dist` and `ui/dist-t
 
 | File | When |
 |---|---|
+| `docs/USING.md` | what the user sees: every part of phx that the README does not explain, what leaves the computer, files and variables |
 | `docs/ARCHITECTURE.md` | finding where something happens |
 | `docs/CHANGING.md` | adding a command, a tool, a page command, a setting, a saved file |
 | `docs/TESTING.md` | writing or running tests |

@@ -5,7 +5,7 @@
 1. Name and description in `OWN`, `crates/engine/src/commands.rs`.
 2. Answer it in `command()`. If a screen answers it by itself, add it to `FRONT`; if only the terminal has it, to `TERMINAL`.
 3. If it runs without an argument, add it to `RUN_AT_ONCE` in `ui/src/lib/commands.ts`; if it opens a page, to `COMMAND_PAGES`.
-4. The test `every_command_of_phx_is_answered_by_someone` must pass. Update the table in `README.md`.
+4. The test `every_command_of_phx_is_answered_by_someone` must pass. Update the table in `README.md`, and `docs/USING.md` when it explains that part.
 
 ## Something new on the screen
 
