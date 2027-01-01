@@ -53,10 +53,15 @@ when: ticket-done
 |---|---|
 | `always` | never as steps: its text is a rule that the model always gets |
 | `ticket-opened`, `ticket-done`, `ticket-cancelled` | after that change of a ticket, once you confirm in the chat |
-| `manual`, or anything else | with `/flows <name>`, right away |
+| `manual`, or anything else | with `/flows <name>`, or from the list: one of yours right away, one of the project after you confirm |
 
 A step with `$` is a command that phx runs, for up to 10 minutes; the flow stops when one fails. Any other step is an instruction
 for the model. Flows are not told to a Grok tab.
+
+**Flows that come with a project** are written by whoever wrote the project, and one with the file name of yours takes its place. So
+phx never starts one by itself: a card says that it is from the files of the project and shows its steps, and nothing runs before
+you press **Run**. Read the steps first: they run as any command of yours, without the [isolation](../README.md#isolation) of
+CodeTrust. The text of an `always` flow, and of an agent in `.phoenix-a/agents`, is read by the model as `CLAUDE.md` is.
 
 ## Tickets
 
@@ -66,7 +71,8 @@ Markdown file in `~/.local/share/phoenix-a/tickets`. Claude keeps them; Grok doe
 
 ## Notes
 
-`/notes` keeps your own notes, one Markdown file each, in `~/.local/share/phoenix-a/notes`. phx can correct the text of one.
+`/notes` keeps your own notes, one Markdown file each, in `~/.local/share/phoenix-a/notes`. They stay on this computer, until you
+press **Fix the writing**: it sends the whole note to Claude (Sonnet), **not masked**, because the text comes back to take its place.
 
 ## Memory
 
@@ -99,7 +105,7 @@ drawing has the parts, the technologies of each and what passes between them; yo
 It is saved in the project, as the [README](../README.md#architecture) says, and every model is told about it.
 
 The **Studio** designs the screens of a project, in Material 3. They are asked for on the Architecture page, in the card of a web
-app, and are kept in `docs/screens.json`.
+app, and are kept in `docs/screens.json`. The AI inside the Studio is another one: it works only with a key that you type there.
 
 ## Voice
 
@@ -115,7 +121,7 @@ the answers cannot leave the computer.
 
 `/test` runs the tests of the project and keeps them running, with a score and a button that asks for the fix. The command is
 the script called `test`; without one, the agent looks for a safe command, and it is kept for that folder. `/test <command>`
-sets it and `/test new` looks for it again.
+sets it and `/test new` looks for it again. It runs as if you typed it in a terminal, without isolation.
 
 `/logs` follows the container that is running, `/logs <container>` one of them, and `/logs <command>` what a command says, such as
 `/logs tail -f app.log`. Errors are marked, and the part of one can be sent to the chat.
@@ -155,14 +161,23 @@ by fixed tasks, each graded by a rule, that `phx bench` runs: **it uses the plan
 
 | What | Goes to | Masked |
 |---|---|---|
-| your messages | the model of the tab | yes, unless `/filter off` |
+| the text of your messages | the model of the tab | yes, unless `/filter off` |
+| the pictures you paste | the same | **no** |
 | the files and results that the model of the tab reads | the same | **no**: it works with the real files; with the filter on, Claude does not read `.env` |
 | text work handed out by DeepClaude (first line of [its table](#deepclaude)) | SandBase | yes, and with more rules |
 | code handed out by DeepClaude | DeepSeek | **no**: it works on a real copy; it asks you first, and `/work on` forbids it |
-| an action to be judged by `/autoapprove` | DeepSeek or Claude | yes |
+| an action to be judged by `/autoapprove` | DeepSeek or Claude | yes; Claude may also read the files of the project, as they are |
+| a finished work to be reviewed (`/delivery`) | Claude | the request and the summary, yes; the files it reads, **no** |
+| a note, with **Fix the writing** | Claude | **no** |
+| what you ask of the AI of the Studio, and the screens | OpenAI, Anthropic, Google or DeepSeek, by the key you typed | **no** |
 | the topic of `radar_search` | Grok | yes |
-| the answers read by the voice | Microsoft | no |
-| a look for a newer release | GitHub | nothing of yours is sent |
+| the answers read by the voice | Microsoft | **no** |
+| the names of the technologies drawn in Architecture, to get their logos, once each | svgl, GitHub, jsDelivr and the sites of the brands | no: only the name goes |
+| a video of an answer, when you press play | YouTube | no: only which video |
+| a key, to be checked, and the question of how much money is left | the service of the key | no: it is its own key |
+| a look for a newer release, and the downloads of `phx setup` | GitHub; PyPI and Hugging Face | nothing of yours is sent |
+
+This is what phx sends by itself. What an agent runs, such as `git push` or `curl`, goes where the command says, and is asked to you.
 
 The mask hides keys, tokens, passwords, the values of `.env`, CPF, CNPJ, e-mails, phones and private network addresses. Your own
 terms (company, clients, systems) go in `/filter terms`, one on each line. It works by the shape of the text, so it can miss something.
@@ -190,4 +205,5 @@ To keep a copy of what is yours, copy the first two.
 | `PHX_PLAIN_ICONS=1` | the terminal without the icons of a Nerd Font |
 | `PHX_NO_UPDATE_CHECK=1`, `PHX_NO_NOTIFY=1` | no look for a newer release; no notifications |
 | `PHX_WHISPER`, `PHX_SPEAK`, `PHX_VOICE` | the model that hears, the online voice and the voice of this computer |
+| `PHX_EMBED_MODEL`, `PHX_RERANK_MODEL` | the models that search the books by meaning |
 | `CTUI_RADAR_LIMIT` | searches of `radar_search` a day (10) |

@@ -21,8 +21,8 @@ made up, and what the models say follows a script.</sub>
 | [Voice](docs/USING.md#voice) | window | Talk to the chat and hear the answer |
 
 The window opens no TCP port but the model proxy on `127.0.0.1`; what you send is masked first; what spends money, sends
-code out or changes files asks first. The voice reads the answers with an online service:
-[what leaves this computer](docs/USING.md#what-leaves-this-computer).
+code out or changes files asks first. Some things go out as they are, such as the files that a model reads and the answers read by
+the voice: see [what leaves this computer](docs/USING.md#what-leaves-this-computer).
 
 **[Using phx](docs/USING.md)** has the rest: the chat, agents, rules, flows, tickets, memory, library, Studio, voice, costs and files.
 
