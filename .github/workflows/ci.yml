@@ -21,7 +21,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       # First: the window carries the page and the tools of the agents, and does not compile without them.
       - name: The window's page
         run: |
