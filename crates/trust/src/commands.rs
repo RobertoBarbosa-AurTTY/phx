@@ -214,10 +214,12 @@ pub fn plan(cwd: &Path, changes: &Changes) -> Plan {
                 commands.insert(Planned { stage: StageId::Tests, dir: rel(dir), line });
             }
             None if is_code(path) => {
-                missing.insert((
-                    StageId::Tests,
-                    format!(".{ext}: phx found no command that runs the tests; /test finds one and keeps it"),
-                ));
+                let why = if other {
+                    "phx does not run the tests of this language yet"
+                } else {
+                    "phx found no command that runs the tests; /test finds one and keeps it"
+                };
+                missing.insert((StageId::Tests, format!(".{ext}: {why}")));
             }
             None => {}
         }
@@ -362,6 +364,7 @@ mod tests {
         assert_eq!(planned(d, &["README.md", "ui/logo.png"]), (vec![], vec![]), "no program reads them");
         let (none, why) = planned(d, &["tool.py"]);
         assert!(none.is_empty() && why.len() == 2 && why[0].starts_with(".py: phx found no command"), "{why:?}");
+        assert!(why[1].contains("does not run the tests of this language") && !why[1].contains("/test"), "{why:?}");
     }
 
     #[test]
