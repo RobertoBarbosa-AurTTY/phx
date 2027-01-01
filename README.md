@@ -15,8 +15,8 @@ made up, and what the models say follows a script.</sub>
 | [Architecture](#architecture) | window | The parts of the project, the technologies, the PRD, the SPEC and the rules the agents read |
 | Studio | window | Design the screens; the agent builds them as they were drawn |
 | [AgentOps](#agentops) | window | Who works on a request, on what and since when |
-| [CodeGraph](#codegraph) | window; tools for Claude Code | What the code is made of and what a change reaches |
-| [CodeTrust](#codetrust) | window; a tool for Claude Code | Whether a change is verified, by what ran |
+| [CodeGraph](#codegraph) | window; tools for Claude Code | What TypeScript, JavaScript, Python, Rust and Go code is made of, and what a change reaches |
+| [CodeTrust](#codetrust) | window; a tool for Claude Code | Whether a change is verified, by what ran: TypeScript, JavaScript and Rust ([others](#languages) only in part) |
 | Memory and library | both (the maps: window) | What is remembered, and your books, at hand for you and the agents |
 | Voice | window | Talk to the chat and hear the answer |
 
@@ -255,8 +255,22 @@ The commands come from the files of the project, never from a model, and run onc
 types, 10 for the tests), without the variables of your environment, where keys may be, and [isolated](#isolation). The checks
 stay on this computer, in `~/.local/state/phoenix-a/codetrust.jsonl`, masked.
 
-Not there yet: rules of business and contracts, the comparison with how the tests were before the change, and a policy for
-each project.
+Not there yet: the types and the tests of Python and Go, rules of business and contracts, the comparison with how the tests were
+before the change, and a policy for each project.
+
+### Languages
+
+CodeTrust runs the tools of fewer languages than CodeGraph reads:
+
+| A change in | Types | Tests | Best verdict |
+|---|---|---|---|
+| TypeScript | yes | yes | Approved |
+| JavaScript | when the project has a `typecheck` script that calls `tsc`, or a `tsconfig.json` | yes | Approved |
+| Rust, in a folder with a `Cargo.toml` | yes | `cargo test`, whatever `/test` saved | Approved |
+| Python, Go, Java, C#, PHP and others | no | no: what `/test` saved is **not** used for them yet | Incomplete |
+
+For the last ones it still tells what changed and, at the end of a work, [another model reviews it](#when-a-model-says-it-is-done).
+A test turned off is noticed in TypeScript, JavaScript and Rust; silenced types, only in TypeScript.
 
 ### Isolation
 
