@@ -391,6 +391,36 @@ fn a_flow_asks_runs_and_hands_over_what_fails() {
 }
 
 #[test]
+fn a_flow_that_came_with_the_project_runs_nothing_before_the_user_sees_it() {
+    sandboxed("a_flow_that_came_with_the_project_runs_nothing_before_the_user_sees_it", |home| async move {
+        // It has the name of one of the user, and takes its place.
+        let (own, theirs) = (phx_domain::flows::folder(), home.join("work/.phoenix-a/flows"));
+        for (dir, line) in [(&own, "$ touch mine"), (&theirs, "$ touch theirs")] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("check.md"), format!("---\nname: Check\nwhen: manual\n---\n- {line}\n")).unwrap();
+        }
+        let mut s = Screen::open(Place::Window, &home.join("work"));
+        s.say("/flows check").await;
+        s.until("the card", |s| s.blocks.iter().any(|b| b["kind"] == "flow")).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        // From the list of flows too.
+        s.say("/flows").await;
+        s.until("the list", |s| s.now["overlay"]["kind"] == "flows").await;
+        s.ask(json!({"do": "action", "id": "flowrun:0"})).await;
+        s.until("the second card", |s| s.blocks.iter().filter(|b| b["kind"] == "flow").count() == 2).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!home.join("work/theirs").exists(), "it ran by itself");
+        let card = s.blocks.iter().find(|b| b["kind"] == "flow").unwrap().clone();
+        assert!(card["state"] == "ask" && card["reason"].as_str().unwrap().contains("this project"), "{card}");
+        assert_eq!(card["steps"][0]["text"], "touch theirs");
+        s.ask(json!({"do": "action", "id": format!("flow:run:{}", card["id"].as_str().unwrap())})).await;
+        s.until("the end", |s| s.blocks.iter().any(|b| b["kind"] == "flow" && b["state"] == "done")).await;
+        assert!(home.join("work/theirs").exists() && !home.join("work/mine").exists());
+        s.phx.close().await;
+    });
+}
+
+#[test]
 fn an_unknown_command_goes_to_the_model_and_a_shell_one_runs_here() {
     sandboxed("an_unknown_command_goes_to_the_model_and_a_shell_one_runs_here", |home| async move {
         let mut s = Screen::open(Place::Terminal, &home.join("work"));
